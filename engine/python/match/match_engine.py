@@ -118,7 +118,7 @@ class AttributeMatch(Match):
         players=[]
         for i,p in enumerate(self.profiles):
             self.short[i]=.88*self.short[i]+self.rng.gauss(0,.18)
-            common=self.form[i]+self.day_form[i]+clip(self.short[i],-3,3)-self.injury[i]
+            common=self.day_form[i]+clip(self.short[i],-3,3)-self.injury[i]
             # Key-point composure is applied once to shot precision by the shared MD kernel.
             # MD normalizes personal ratings once in JS; pass only the signed form adjustment.
             attrs=dict(p)
@@ -127,7 +127,7 @@ class AttributeMatch(Match):
             if plan:
                 from md_tactics import clean_plan
                 players[-1]['coach']=clean_plan(plan)
-        x=dict(right=self.service_right,memberLoad=self.member_load,players=players,seed=self.rng.getrandbits(32),score=self.score,games=self.games,history=self.history,ends=self.ends,server=self.server,interval_done=self.interval_done,fatigue=[clip(f*1.8*0.42,0,70) for f in base_f],strain=self.strain,carry=self.carry,chronic=self.chronic,total=len(self.log),detail=self.spatial_detail,key_point=key,tacticalMemory=self.tactical_memory,tacticalState=self.tactical_state)
+        x=dict(right=self.service_right,memberLoad=self.member_load,players=players,matchSeed=self.seed,seed=self.rng.getrandbits(32),score=self.score,games=self.games,history=self.history,ends=self.ends,server=self.server,interval_done=self.interval_done,fatigue=[clip(f*1.8*0.42,0,70) for f in base_f],strain=self.strain,carry=self.carry,chronic=self.chronic,total=len(self.log),detail=self.spatial_detail,key_point=key,tacticalMemory=self.tactical_memory,tacticalState=self.tactical_state)
         rally=json.loads(spatialPoint(json.dumps(x,ensure_ascii=False)))
         mapping={'short':'serve','long':'serve','clear':'control','punch':'control','push':'control','drop':'control','smash':'attack','half':'attack','drive':'attack','net':'net','kill':'net','lift':'defense','block':'defense'}
         trace=[];counts=[0,0]; w=rally['winner']; last=rally['events'][-1]
@@ -161,6 +161,9 @@ class AttributeMatch(Match):
         row['hitters']=[e['hitter'] for e in rally['events']]
         row['member_distance']=[sum(e['memberDistance'][j] for e in rally['events']) for j in range(4)]
         row['member_fatigue']=rally.get('memberFatigueEnd',[])
+        row['member_match_form']=rally.get('memberForm',[])
+        if len(row['member_match_form'])==4:
+            row['match_form']=[sum(row['member_match_form'][2*i:2*i+2])/2 for i in range(2)]
         row['coordination']={key:sum(e.get('coordination',{}).get(key,0) for e in rally['events']) for key in ('adjustments','unresolved')}
         row['formations']=[e['formation'] for e in rally['events']]
         if self.spatial_detail:
@@ -172,7 +175,7 @@ class AttributeMatch(Match):
 
 def start_match_v71(s,event_id,a,b,stage,serial,fast=False):
     p,q=[next(x for x in s['players'] if x['id']==i) for i in (a,b)]
-    return AttributeMatch(0,0,seed(s['world_seed'],event_id,stage,serial,a,b),spatial=not fast,body_profiles=[{k:x.get(k) for k in ('height_cm','handedness','members')} for x in (p,q)],styles=[style_for(x) for x in (p,q)],spatial_detail=not fast and bool({a,b}&set(s['club']['roster'])),profiles=[dict(x['attributes']) for x in (p,q)],fatigue=[x['fitness']['residual'] for x in (p,q)],carry=[x['fitness']['residual'] for x in (p,q)],chronic=[x['fitness']['chronic'] for x in (p,q)],day_form=[x['fitness']['form'] for x in (p,q)],injury=[x['fitness']['injury_penalty'] for x in (p,q)])
+    return AttributeMatch(0,0,seed(s['world_seed'],event_id,stage,serial,a,b),spatial=not fast,body_profiles=[{**{k:x.get(k) for k in ('height_cm','handedness','members')},'chemistry':dict(x.get('chemistry',{}).get('values',{}))} for x in (p,q)],styles=[style_for(x) for x in (p,q)],spatial_detail=not fast and bool({a,b}&set(s['club']['roster'])),profiles=[dict(x['attributes']) for x in (p,q)],fatigue=[x['fitness']['residual'] for x in (p,q)],carry=[x['fitness']['residual'] for x in (p,q)],chronic=[x['fitness']['chronic'] for x in (p,q)],day_form=[x['fitness']['form'] for x in (p,q)],injury=[x['fitness']['injury_penalty'] for x in (p,q)])
 def restore_match(snapshot):
     if snapshot.get('engine_version')!=VERSION:raise ValueError('finish legacy active match in original engine; new career required')
     return AttributeMatch(**snapshot)

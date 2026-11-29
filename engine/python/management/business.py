@@ -106,6 +106,7 @@ def variable_commercial(s):
     return round(7500*max(0,c['reputation']-20)+60000*sum(p['rank']<=10 for p in roster)+25000*sum(10<p['rank']<=30 for p in roster))
 
 def settle_month(s,day):
+    if s.get('md_development_version'):return
     c=s['club']; d=D(day); key=day[:7]
     if key in c['finance_months']:return
     days=calendar.monthrange(d.year,d.month)[1];start=d.replace(day=1)

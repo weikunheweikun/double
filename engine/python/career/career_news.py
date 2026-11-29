@@ -50,14 +50,17 @@ def injury(s,pid):
     p=own(s)
     if not p or pid!=p['id']:return
     i=s['v42']['injuries'].get(str(pid))
-    if i:send(s,'injury:'+s['date'],'fitness','身体状况更新',f"{named(s,pid)} 在比赛后出现伤病，预计恢复日期为 {i['until']}。建议根据恢复进度调整参赛安排。",'运动保障中心',subject_id=pid)
+    if i:
+        name=p['members'][i['member']]['name'] if i.get('member') in (0,1) and p.get('members') else named(s,pid)
+        send(s,'injury:'+s['date'],'fitness','身体状况更新',f"{name} 在比赛后出现伤病，预计恢复日期为 {i['until']}。建议根据恢复进度调整组合参赛安排。",'运动保障中心',subject_id=pid)
 
 def weekly(s):
     initialize(s); p=own(s)
     if not p or p.get('retired_date'):return
     n=s['news_v157']; now=date.fromisoformat(s['date']); last=date.fromisoformat(n['last_week'])
-    if p.get('career_birthdate','')[5:]==s['date'][5:]:
-        send(s,'birthday:'+str(now.year),'career',f'生日快乐 · {p["age"]} 岁',f'{named(s,p["id"])} 迎来 {p["age"]} 岁生日。祝愿在新一年的赛场上继续突破，收获更多精彩时刻。','球员服务中心',subject_id=p['id'])
+    for i,q in enumerate(p.get('md_development',[])):
+        if q.get('career_birthdate','')[5:]==s['date'][5:]:
+            send(s,f'birthday:{now.year}:{i}','career',f'生日快乐 · {q["name"]} {q["age"]} 岁',f'{q["name"]} 迎来 {q["age"]} 岁生日。祝愿在新一年的赛场上继续突破。','球员服务中心',subject_id=p['id'])
     if (now-last).days<7:return
     # A single digest per week, with meaningful factual changes and at most two news items.
     lines=[];personal=False;title='巡回赛周报'; oldrank=n['rank'];newrank=p['rank']; leader=min(s['players'],key=lambda x:(x['rank'],x['id']))
@@ -109,9 +112,9 @@ def season(s,retired,newcomers):
     p=own(s)
     if not p:return
     if p['id'] in retired:
-        send(s,'retire:'+str(s['season_year']),'career','告别赛场 · 职业生涯落幕',f"{named(s,p['id'])} 正式结束职业生涯。生涯最佳世界排名第 {p['career_stats']['best_rank']} 位，累计 {p['career_stats']['titles']} 座冠军。",'球员服务中心',subject_id=p['id'])
+        send(s,'retire:'+str(s['season_year']),'career','告别赛场 · 职业生涯落幕',f"{named(s,p['id'])} 因至少一名搭档退役，正式结束组合生涯。生涯最佳世界排名第 {p['career_stats']['best_rank']} 位，累计 {p['career_stats']['titles']} 座冠军。",'球员服务中心',subject_id=p['id'])
         return
-    parts=[f"新赛季正式开启，本年度有 {len(newcomers)} 名青年球员进入巡回赛，{len(retired)} 名球员结束职业生涯。"]
+    parts=[f"新赛季正式开启，本年度有 {len(newcomers)} 对青年组合进入巡回赛，{len(retired)} 对组合结束合作生涯。"]
     if retired:parts.append('告别赛场：'+'、'.join(named(s,i) for i in retired[:3])+'。')
     if newcomers:parts.append('新秀关注：'+'、'.join(named(s,i) for i in newcomers[:3])+'。')
     send(s,'season:'+str(s['season_year']),'news','新赛季 · 巡回赛阵容更新','\n'.join(parts),'SMASH 体育编辑部')

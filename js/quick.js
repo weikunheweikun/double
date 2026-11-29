@@ -13,7 +13,7 @@ const MDQuick=(()=>{
       history:[],right:[0,0],total:0,interval_done:false,strain:[0,0],carry:[0,0],chronic:[0,0],tacticalState:[],done:false};
     game.server=game.seed%2;game.ends=(game.seed>>>1)%2;
     rally=null;clock=0;tick=0;speed=1;paused=true;auto=false;skipMode=null;book=[];lastPaint='';spatialArena.setCamera('low');
-    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v2.4</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
+    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v2.9</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
       <section class="md-quick-body"><div class="md-quick-match"><div class="md-score" id="quickScore"></div>
       <div class="md-stage"><canvas id="spatialCourt" aria-label="男双四人球场"></canvas></div>
       <div class="md-quick-controls"><button class="primary" id="mdGo" onclick="MDQuick.toggle()">开始第一分</button><button id="mdReplay" onclick="MDQuick.replay()" disabled>回放本分</button>
@@ -66,10 +66,10 @@ const MDQuick=(()=>{
       $('quickShots').textContent='比赛开始后显示击球人与球路。';}
   }
   function next(){
-    const players=teams().map((p,i)=>({name:p.name,attrs:p.attributes,raw:p.attributes,members:p.members,
+    const players=teams().map((p,i)=>({name:p.name,attrs:p.attributes,raw:p.attributes,members:p.members.map(m=>({...m,attributes:Object.fromEntries(Object.entries(p.attributes).map(([k,v])=>[k,m.attributes?.[k]??v+Math.max(-Math.min(v-35,99-v),Math.min(Math.min(v-35,99-v),m.delta?.[k]||0))]))})),chemistry:p.chemistry||{seam:70,rotation:70,coverage:70,linkage:70},
       style:styleLabels[p.synthetic_archetype]||'均衡',coach:readCoach(i)}));
     const seed=(game.seed+Math.imul(game.total,0x9e3779b1))>>>0;
-    rally=SmashMD.point({...game,seed,players,detail:true});clock=-.21;tick=0;lastPaint='';
+    rally=SmashMD.point({...game,seed,matchSeed:game.seed,players,detail:true});clock=-.21;tick=0;lastPaint='';
     game.right=rally.nextRight;game.server=rally.winner;game.games=rally.gamesAfter.slice();game.score=rally.nextScore.slice();
     game.strain=rally.strain;game.carry=rally.carry;game.memberLoad=rally.memberLoad;game.tacticalState=rally.tacticalState;
     game.total++;game.done=rally.matchEnd;

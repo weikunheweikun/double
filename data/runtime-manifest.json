@@ -1,5 +1,5 @@
 {
-  "version": "MD-2.4",
+  "version": "MD-2.9",
   "files": [
     {
       "path": "engine/attributes.py",
@@ -128,6 +128,14 @@
     {
       "path": "engine/md_tactics.py",
       "url": "engine/python/match/md_tactics.py"
+    },
+    {
+      "path": "engine/md_development.py",
+      "url": "engine/python/career/md_development.py"
+    },
+    {
+      "path": "engine/md_chemistry.py",
+      "url": "engine/python/career/md_chemistry.py"
     }
   ]
 }

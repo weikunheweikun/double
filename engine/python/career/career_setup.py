@@ -1,5 +1,5 @@
 """New careers only: V5.3 initialization and growth, V7.1 singles match rules."""
-import argparse,json,secrets
+import argparse,json,secrets,copy
 from pathlib import Path
 from career_setup_base import create as create_v53
 from business import init,sign
@@ -27,7 +27,7 @@ def create(world_seed,year=2027,club_name="新俱乐部",city="未指定",cash=3
         else:
             p['attributes_status']=entry.get('profile_provenance','supplied profile')
         for k in ('bwf_rank','bwf_points','dob','age_verified','zh','profile_style','profile_provenance','profile_sources','previous_reference_CA','dob_source','synthetic_archetype','age_basis','history_sample_count','profile_basis','height_cm','handedness','members','discipline','gender','external_rating','profile_confidence','style_evidence'):
-            if k in entry:p[k]=entry[k]
+            if k in entry:p[k]=copy.deepcopy(entry[k])
         complete_body(p,(world_seed,p['name'],p['country']))
         if 'profile_style' in entry:p['profile_version']=entry.get('profile_version','10.9.2-ws')
         p['ability']=ability(p['attributes']);p['ability_anchor']=p['ability'];p['attribute_anchor_mean']=sum(p['attributes'].values())/16

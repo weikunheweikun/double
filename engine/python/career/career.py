@@ -7,7 +7,7 @@ import registration as reg
 import ranking as rank
 from season import D
 from fitness import daily
-from growth import growth_week
+from md_development import growth_week, initialize as md_init, daily_ages, retirement as md_retirement
 from business import settle_month,refresh_interest
 from career_helpers import dateadd,persist,player,event
 VERSION='7.5-career'
@@ -22,7 +22,7 @@ def create(seed,year=2027,roster_input=None,selected=()):
     # This mode is sporting management, not a transfer economy. Free selections have no monetary terms.
     for p in s['players']:p['employer']=None;p['npc_contract']=None
     s['rules']['contracts']='free sporting roster selection on January 1 before entries; no transfers or salaries in this mode'
-    life.init(s);cal80.install(s);s['calendar_template']=copy.deepcopy(s['calendar']);s['rules']['finance']='legacy incidental accounting retained; no budget gate on roster selection';select(s,selected);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]];return s
+    life.init(s);md_init(s);cal80.install(s);s['calendar_template']=copy.deepcopy(s['calendar']);s['rules']['finance']='inactive legacy accounting';select(s,selected);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]];return s
 
 def load(path):
     s=json.loads(Path(path).read_text())
@@ -32,7 +32,7 @@ def load(path):
 def select(s,ids):
     ids=list(ids);c=s['club']
     if not s['date'].endswith('-01-01') or s['registrations'] or s['date'][:4] in s['v42']['year_closed']:raise ValueError('selection only Jan 1 before entries')
-    if len(ids)>c['target_roster'] or len(ids)!=len(set(ids)) or not set(ids)<={p['id'] for p in s['players']}:raise ValueError('choose 0–3 active players, unique IDs')
+    if len(ids)>c['target_roster'] or len(ids)!=len(set(ids)) or not set(ids)<={p['id'] for p in s['players']}:raise ValueError('请选择至多一对现役组合')
     for p in s['players']:
         p['employer']='USER' if p['id'] in ids else None;p['contract']={'start':s['date'],'end':f"{s['season_year']+1}-01-01",'fee':0,'salary':0,'bonus':0,'years':1,'national_priority':True,'selection_only':True} if p['id'] in ids else None
     c['roster']=ids;c['annual_salary_commitment']=c['annual_bonus_cap']=0;c['operating_budget']['annual_salary']=c['operating_budget']['annual_bonus_max']=0
@@ -64,7 +64,7 @@ def close(s):
     for p in s['players']:
         c=p['career_stats'];stats=p['season_stats'];c['seasons']+=1
         for k in ('wins','losses','titles'):c[k]+=stats[k]
-        rows.append({k:copy.deepcopy(p[k]) for k in ('id','name','country','age','origin','rank','points','race_points','ability','season_stats','fitness')})
+        rows.append({k:copy.deepcopy(p[k]) for k in ('id','name','country','age','origin','rank','points','race_points','ability','season_stats','fitness','members')})
     s['career_history'].append({'year':year,'players':rows,'calendar':copy.deepcopy(s['calendar']),'events':s['v42']['events'],'registrations':s['registrations'],'roster':s['club']['roster'].copy()})
     s['v42']['year_closed'].append(key)
 
@@ -74,8 +74,8 @@ def rollover(s):
     from random import Random
     from season import seed
     for p in s['players'].copy():
-        prob,reason=life.retirement(p,s);u=Random(seed(s['world_seed'],'retirement75',year,p['id'])).random();p['retirement_review']={'year':year,'probability':prob,'draw':u}
-        if u<prob:life.retire(s,p,day,prob,reason);retired.append(p['id'])
+        prob,end=md_retirement(s,p);p['retirement_review']={'year':year,'probability':prob,'members':p['member_retirement_review']}
+        if end:life.retire(s,p,day,prob,'搭档退役，组合解散');retired.append(p['id'])
     s['season_year']=year+1;s['date']=day;s['v42']['events']={};s['registrations']={}
     template=s['calendar_template'];calendar_new=[]
     for e in template:
@@ -86,7 +86,7 @@ def rollover(s):
     cal80.install(s)
     # Maintain annual youth flow without ejecting active players; soft target, not hard cap.
     n=max(5,min(12,105-len(s['players'])))
-    newcomers=life.intake(s,day,n)
+    newcomers=life.intake(s,day,n);md_init(s)
     # Remove expired sponsor commitments; past receipts remain in transactions.
     c=s['club'];c['sponsorships']=[o for o in c['sponsorships'] if o['end']>=day];c['annual_sponsor_income']=sum(o['annual_cash'] for o in c['sponsorships']);c['annual_in_kind']=0
     for p in s['players']:
@@ -96,13 +96,13 @@ def rollover(s):
 def tick(s):
     day=s['date']
     for p in s['players']:
-        p['age']=life.age_at(p,day);daily(p,s['world_seed'],day);inj=s['v42']['injuries'].get(str(p['id']))
+        daily_ages(s,p);daily(p,s['world_seed'],day);inj=s['v42']['injuries'].get(str(p['id']))
         if inj and day>=inj['until']:p['fitness'].update(injury_penalty=0,status='fit');del s['v42']['injuries'][str(p['id'])]
     if (D(day)-D(s['age_anchor_date'])).days%7==0:
         old.prune_match_archive(s)
         # Restrict weekly scans to relevant data (full match and injury archives remain intact).
         view=s.copy();cutoff=dateadd(day,-168);view['matches']=[m for m in s['matches'] if m['date']>=cutoff];view['v42']=s['v42']|{'injury_history':[x for x in s['v42']['injury_history'] if x['until']>=dateadd(day,-7)]};growth_week(view,day)
-    rank.rankings(s);update_bests(s);refresh_interest(s);news.weekly(s)
+    rank.rankings(s);update_bests(s);news.weekly(s)
 
 def run(s,target,auto=False,fast_auto=False,stop_event=None,skip_plan=None):
     D(target)

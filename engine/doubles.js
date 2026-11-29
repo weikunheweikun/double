@@ -1,4 +1,4 @@
-/* SMASH MD 2.4. A point is resolved from the four movement paths and one shuttle.
+/* SMASH MD 2.9. A point is resolved from the four movement paths and one shuttle.
    Team IDs 0/1 are used by the career. Court IDs are A1,A2,B1,B2 (0..3). */
 (function (P) {
   'use strict';
@@ -84,9 +84,13 @@
     kill:[['网前技术',.65],['杀球进攻',.35]],net:[['网前技术',.85],['拉吊控球',.15]],
     lift:[['防守能力',.65],['后场技术',.35]],block:[['防守能力',.70],['网前技术',.30]]};
   const tech=(p,k)=>TECH[k].reduce((v,[a,w])=>v+p.attrs[a]*w,0);
-  // CA is a summary, not a win-probability input. Preserve the pair's rated
-  // baseline when complementary generated roles meet the 35/99 bounds.
-  const RATING_SCALE=.88;
+  // Personal CA summarizes the same weighted attributes as the career. Compress
+  // baseline sensitivity while preserving independent specialty contrasts; no outcome odds.
+  const SPECIALTY_SCALE=.75;
+  // Monotone, diminishing returns at the elite end; unlike the previous
+  // quadratic this retains a strictly positive slope all the way to CA 99.
+  const overallRating=ca=>.245*(ca-85);
+  const personalCA=raw=>P.ATTR.reduce((v,k,i)=>v+raw[k]*(i<7?.45/7:i<12?.35/5:.20/4),0);
   const formSkills=new Set(P.ATTR.slice(0,9).concat(['灵活性']));
   function memberRatings(team,member){
     const source=team.raw??team.attributes??team.attrs??{};
@@ -95,32 +99,39 @@
       return [k,cl(member.attributes?.[k]??member.attrs?.[k]??(base+cl(member.delta?.[k]||0,-limit,limit)),35,99)];
     }));
   }
-  function profileFor(team,member,commonShift=0){
-    const raw=memberRatings(team,member),attrs={};
+  function profileFor(team,member,form=0){
+    const raw=memberRatings(team,member),attrs={},ca=personalCA(raw);
     const source=team.raw??team.attributes??team.attrs??{};
     for(const k of P.ATTR){
       const base=cl(source[k]??85,35,99);
       const common=team.formAdjustment??((team.raw&&team.attrs?.[k]!=null?team.attrs[k]:base)-base);
-      attrs[k]=cl(85+RATING_SCALE*(raw[k]+commonShift-85)+(formSkills.has(k)?cl(common,-15,10):0),35,99);
+      attrs[k]=cl(85+overallRating(ca)+SPECIALTY_SCALE*(raw[k]-ca)+form+(formSkills.has(k)?cl(common,-15,10):0),35,99);
     }
-    return {...member,attrs,raw:{...attrs},physicalRaw:raw};
+    return {...member,attrs,raw:{...attrs},physicalRaw:{...attrs},ratingRaw:raw,personalRating:ca,matchForm:form};
   }
-  // Matchup calibration: compress only the coherent difference across all
-  // rated skills, not isolated strengths or weaknesses. Use pre-form member
-  // ratings; both sides receive opposite shifts, once, in profileFor.
-  function matchupBalance(teams){
-    const profiles=teams.map(t=>t.members.map(m=>memberRatings(t,m)));
-    const diffs=P.ATTR.map(k=>(profiles[0][0][k]+profiles[0][1][k]-profiles[1][0][k]-profiles[1][1][k])/2);
-    const mean=diffs.reduce((a,b)=>a+b,0)/diffs.length,ordered=diffs.slice().sort((a,b)=>a-b);
-    const median=(ordered[7]+ordered[8])/2;
-    const common=Math.sign(mean)*Math.min(Math.abs(mean),Math.max(0,Math.sign(mean)*median));
-    const retain=Math.min(.82,.32+.014*Math.abs(common));
-    const shift=(1-retain)*common/2;
-    return {common,retain,shifts:[-shift,shift]};
+  // Coordination is separate from shot execution. 70 is the migration/quick-play baseline.
+  const CHEM_KEYS=['seam','rotation','coverage','linkage'];
+  function coordinationProfile(team,players){
+    const c=team.chemistry?.values??team.chemistry??{};
+    const values=Object.fromEntries(CHEM_KEYS.map(k=>[k,cl(Number.isFinite(c[k])?c[k]:70,0,100)]));
+    const avg=k=>players.reduce((sum,p)=>sum+p.physicalRaw[k],0)/2;
+    const skills={seam:.55*avg('判断与预判')+.45*avg('战术意识'),rotation:.65*avg('战术意识')+.35*avg('判断与预判'),coverage:.55*avg('判断与预判')+.45*avg('战术意识'),linkage:.70*avg('战术意识')+.30*avg('判断与预判')};
+    const factors=Object.fromEntries(CHEM_KEYS.map(k=>[k,cl(1+(values[k]-70)*.010+(skills[k]-85)*.006,.35,1.50)]));
+    return {values,factors};
+  }
+  function coverDelay(p,c){
+    // Individual visual reaction remains in mobility; this is communication/assignment latency only.
+    return cl(.11*(1-c.coverage)+.08*(1-c.rotation)+.0015*(85-p.physicalRaw['战术意识']),-.055,.23);
+  }
+  function receptionSkill(p,kind,h,d){
+    if(kind==='short'||kind==='long')return .65*p.attrs['接发球']+.35*p.attrs['判断与预判'];
+    if(down.includes(kind))return .65*p.attrs['防守能力']+.35*p.attrs['判断与预判'];
+    if(raised.includes(kind)&&h>1.9)return .6*p.attrs['后场技术']+.4*p.attrs['杀球进攻'];
+    return .55*p.attrs[d<2.5?'网前技术':'拉吊控球']+.45*p.attrs['击球稳定性'];
   }
   function decisionSpread(p){return cl(1.35*Math.exp((85-p.attrs['战术意识'])*.040),.72,2.7);}
   function pointPressure(p){return p.keyPoint?cl(Math.exp((85-p.attrs['抗压能力'])*.014),.82,1.22):1;}
-  const tacticFields=[["serve","发球布置",{"auto":["混合发球","以短发为主，偶尔偷后场"],"short_t":["短发内角","压缩接发角度，准备第三拍"],"short_wide":["短发外角","拉开接发球员，搭档保护中路"],"flick":["偷后场变化","增加后场偷发，仍以短发为主"]}],["receive","接发抢攻",{"auto":["见高就扑","可下压必下压，其余按来球处理"],"push":["推压中后场","非扑杀机会优先低平推抽"],"net":["抢网逼挑","低位优先搓放逼对手起球"]}],["third","第三拍衔接",{"auto":["自主续攻","根据第二拍高度继续抢主动"],"press":["第三拍平压","不能直接扑杀时优先推抽压迫"],"net":["第三拍抢网","低位优先网前组织，搭档守后场"]}],["attack","连续下压落点",{"auto":["自主寻弱点","结合部、追身及空当综合选择"],"seam":["压两人结合部","连续下压中间责任区"],"body":["追身压迫","针对接杀球员身体及持拍侧"],"straight":["直线下压","优先直线，缩短球路并方便封网"],"member1":["集中压制对方1号","可行时集中打对方1号防区"],"member2":["集中压制对方2号","可行时集中打对方2号防区"]}],["defense","接杀分球",{"auto":["自主分球","避开封网，不能反击则挑球"],"split":["斜线挡网","优先避开对手网前封锁侧"],"drive":["平抽反击","有低平出球条件时优先反抽推压"],"deep":["高深挑球解围","低位被动时优先挑深，争取双人恢复"]}],["cover","前场封锁",{"auto":["随球封网","根据己方下压线路与搭档站位覆盖"],"straight":["重点封直线","前场向预期直线回球侧适度移动"],"middle":["重点封中路","优先保护结合部和平抽通道"],"tight":["前压封扑","更靠近球网，但身后空当增加"]}],["transition","平抽攻防转换",{"auto":["动态分工","根据触球点自动保持前后或并排"],"press":["抢前半步","平抽相持时前位球员提前压迫，搭档保护后方"],"hold":["并排保护","平抽时保持更均衡的左右覆盖，不放弃下压机会"]}]];
+  const tacticFields=[["serve","发球布置",{"auto":["混合发球","以短发为主，偶尔偷后场"],"short_t":["短发内角","压缩接发角度，准备第三拍"],"short_wide":["短发外角","拉开接发球员，搭档保护中路"],"flick":["偷后场变化","增加后场偷发，仍以短发为主"]}],["receive","接发抢攻",{"auto":["见高就扑","可下压必下压，其余按来球处理"],"push":["推压中后场","非扑杀机会优先低平推抽"],"net":["抢网逼挑","低位优先搓放逼对手起球"]}],["third","第三拍衔接",{"auto":["自主续攻","根据第二拍高度继续抢主动"],"press":["第三拍平压","不能直接扑杀时优先推抽压迫"],"net":["第三拍抢网","低位优先网前组织，搭档守后场"]}],["attack","连续下压落点",{"auto":["自主寻弱点","结合部、追身及空当综合选择"],"weak":["重点压制弱防守","优先重杀防守较弱的球员，兼顾可行线路与空当"],"seam":["压两人结合部","连续下压中间责任区"],"body":["追身压迫","针对接杀球员身体及持拍侧"],"straight":["直线下压","优先直线，缩短球路并方便封网"],"member1":["集中压制对方1号","可行时集中打对方1号防区"],"member2":["集中压制对方2号","可行时集中打对方2号防区"]}],["defense","接杀分球",{"auto":["自主分球","避开封网，不能反击则挑球"],"split":["斜线挡网","优先避开对手网前封锁侧"],"drive":["平抽反击","有低平出球条件时优先反抽推压"],"deep":["高深挑球解围","低位被动时优先挑深，争取双人恢复"]}],["cover","前场封锁",{"auto":["随球封网","根据己方下压线路与搭档站位覆盖"],"straight":["重点封直线","前场向预期直线回球侧适度移动"],"middle":["重点封中路","优先保护结合部和平抽通道"],"tight":["前压封扑","更靠近球网，但身后空当增加"]}],["transition","平抽攻防转换",{"auto":["动态分工","根据触球点自动保持前后或并排"],"press":["抢前半步","平抽相持时前位球员提前压迫，搭档保护后方"],"hold":["并排保护","平抽时保持更均衡的左右覆盖，不放弃下压机会"]}]];
   const tacticDefault=()=>Object.fromEntries(tacticFields.map(([k])=>[k,'auto']));
   function normalizeTactics(input={}) {
     const v=input||{}, out=tacticDefault();
@@ -128,7 +139,7 @@
     if(v.mode==='net'){out.receive='net';out.third='net';out.cover='tight';}
     if(v.mode==='attack'||v.pace==='fast'){out.receive='push';out.third='press';out.transition='press';}
     if(v.mode==='counter')out.defense='drive';
-    if(['seam','body','member1','member2'].includes(v.target))out.attack=v.target;
+    if(['seam','body','member1','member2','weak'].includes(v.target))out.attack=v.target;
     if(v.serve==='short')out.serve='short_t';
     for(const [k,,opts] of tacticFields)if(Object.hasOwn(opts,v[k]))out[k]=v[k];
     return out;
@@ -211,14 +222,14 @@
         if(raised.includes(prev)&&canPress&&k==='smash')chainWeight=1.45;
         if(combo.type==='take_net'&&finishing&&d<3.0&&['kill','push','net'].includes(k))chainWeight=1.40;
       }
-      weights[k]*=Math.max(chainWeight,phaseWeight(coach,k,n,prev,h,d,quality,context.special));
+      weights[k]*=Math.max(1+(chainWeight-1)*(context.plan?.coord?.linkage??1),phaseWeight(coach,k,n,prev,h,d,quality,context.special));
     }
     // If a dive has no legal weighted option, select a defensive lift.
     return Object.values(weights).some(w=>w>0)?pick(r,weights):'lift';
   }
   // Aim for a corridor defined by both defenders. The actual hit point, court
   // diagonal, dispersion and speed ceiling are applied before intercepting.
-  function target(r,kind,side,from,pos,opponents,coach,serverSign,partner,contact=null,p=null,prev=null,n=0) {
+  function target(r,kind,side,from,pos,opponents,coach,serverSign,partner,contact=null,p=null,prev=null,n=0,profiles=null) {
     const os=side^1, x=(d,y)=>pt(local(os,d,0).x,y);
     if (kind==='short') {const d=2.16+.24*r(),u=r(),v=r();return x(d,-serverSign*(coach.serve==='short_t'?.20+.38*v:coach.serve==='short_wide'?2.15+.45*v:u<.78?.18+.42*v:.85+1.05*v));}
     if (kind==='long') return x(5.53+.27*r(), -serverSign*(.45+1.85*r()));
@@ -241,8 +252,23 @@
     else if(attacking&&coach.attack==='seam')lane=seam;
     else if(attacking&&coach.attack==='straight')lane=from.y;
     else {
-      const lanes=[seam,a.y,b.y,-2.55,2.55,from.y].map(v=>cl(v,-2.70,2.70));
       const aggressive=down.includes(kind)||['drive','push'].includes(kind), control=['drop','net','block'].includes(kind);
+      const defenders=aggressive&&profiles?opponents.map((id,i)=>{
+        const raw=profiles[id].ratingRaw||profiles[id].attrs, q0=i===0?a:b;
+        // The weak defender is not necessarily the player with the lower CA.
+        const response=down.includes(kind)?(.70*raw['防守能力']+.13*raw['判断与预判']+.10*raw['移动速度']+.07*raw['击球稳定性']):(.35*raw['防守能力']+.27*raw['接发球']+.23*raw['灵活性']+.15*raw['判断与预判']);
+        const frac=cl((depth(side,from)+depth(os,q0))/(depth(side,from)+d),.30,1);
+        return {id,q0,response,frac};
+      }):null;
+      const gap=defenders?Math.abs(defenders[0].response-defenders[1].response):0;
+      const weak=defenders?(defenders[0].response<=defenders[1].response?0:1):0;
+      // Invert the projected flight line, rather than aim at the defender's
+      // current lateral coordinate on the landing plane. Include a modest
+      // backhand/hip corridor, only if the geometry permits that direction.
+      const extra=[];
+      if(defenders&&gap>3){const q=defenders[weak], hand=profiles[q.id].handedness==='left'?-1:1;
+        for(const offset of [-signOf(os)*hand*.90,signOf(os)*hand*.85])extra.push(cl(from.y+(q.q0.y+offset-from.y)/q.frac,-2.70,2.70));}
+      const lanes=[seam,a.y,b.y,-2.55,2.55,from.y,...extra].map(v=>cl(v,-2.70,2.70));
       let best=-Infinity;
       for(const y of lanes){
         // Estimate pressure at the target zone, rewarding open lanes and seams.
@@ -262,7 +288,20 @@
         const netY=from.y+(y-from.y)*(depth(side,from)+Math.min(d,depth(os,netMan)))/Math.max(.1,depth(side,from)+d);
         const avoid=split?Math.min(2.7,Math.abs(netY-netMan.y))*(defense&&coach.defense==='split'&&kind==='block'?1.65:defense&&coach.defense==='drive'?.95:.35):0;
         const diagonal=defense&&coach.defense==='split'&&kind==='block'?Math.min(4,Math.abs(y-from.y))*.25:0;
-        const score=.78*align+open*(aggressive?.46:control?.42:.72)+(aggressive?(kind==='smash'?.95:.70)*bodyPressure+(kind==='smash'?.70:.45)*seamPressure:.0)+(control?.95:.22)*straight+avoid+diagonal+r()*(p?decisionSpread(p):1.35);
+        let exploit=0;
+        if(defenders&&gap>3){
+          const exposure=defenders.map(({q0,frac})=>{
+            const laneY=from.y+(y-from.y)*frac;
+            const lateral=Math.abs(laneY-q0.y);
+            return Math.exp(-Math.abs(lateral-.72)*1.30-.48*Math.max(0,depth(os,q0)-d));
+          });
+          const awareness=cl((p.attrs['战术意识']-50)/35,.20,1.25);
+          // Smooth saturation: a modest gap is a preference, not an order.
+          // A fast smash is more useful against weak defence than a flat push.
+          const emphasis=(kind==='smash'?1.0:down.includes(kind)?.80:.62)*(coach.attack==='weak'?1.30:1);
+          exploit=1.15*(1-Math.exp(-Math.max(0,gap-3)/11))*awareness*emphasis*(exposure[weak]-.60*exposure[weak^1]);
+        }
+        const score=exploit+.78*align+open*(aggressive?.46:control?.42:.72)+(aggressive?(kind==='smash'?.95:.70)*bodyPressure+(kind==='smash'?.70:.45)*seamPressure:.0)+(control?.95:.22)*straight+avoid+diagonal+r()*(p?decisionSpread(p):1.35);
         if(score>best){best=score;lane=y;}
       }
     }
@@ -429,13 +468,19 @@
   }
   // The controller selects one receiver from reachable contacts, not two
   // independent agents. Failed contacts retain a best-effort chase assignment.
-  function intercept(ball,cross,ids,pos,vel,mob,ps,side,kind,teamPlan,ready,total,lastStroke,history,seed) {
+  function intercept(ball,cross,ids,pos,vel,mob,ps,side,kind,teamPlan,ready,total,lastStroke,history,seed,focusLoad=[0,0,0,0]) {
     let best=null, movingBest=null, attempt=null;
     const serve=['short','long'].includes(kind);
     const prefixes=Object.fromEntries(ids.map(id=>[id,serve?serveRead(pos[id],mob[id],side,kind,history,seed):null]));
+    const coord=teamPlan?.coord||{seam:1,rotation:1,coverage:1,linkage:1};
+    // Predict the shared receiving zone from the shuttle path. Only contested balls
+    // incur coordination latency; a clearly owned ball uses personal reaction alone.
+    const preview=ballAt(ball,Math.min(ball.T-.007,cross.t+.20));
+    const ambiguity=ids.length===2?cl(1-Math.abs(dist(preview,pos[ids[0]])-dist(preview,pos[ids[1]]))/1.65,0,1):0;
+    const assignmentDelay=cl(.24*(1-coord.seam)*ambiguity+.08*(1-coord.rotation)*ambiguity,-.07,.18);
     const starts=ids.map(id=>{const p=prefixes[id];return motionStart(p?.end||pos[id],p?.vel||vel[id],mob[id],
-      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*(down.includes(kind)?1.03:raised.includes(kind)?.62:.87),.065,.29)),side);});
-    const mateStarts=Object.fromEntries(ids.map(id=>[id^1,motionStart(pos[id^1],vel[id^1],mob[id^1],Math.max(0,ready[id^1]-total),side)]));
+      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*(down.includes(kind)?1.03:raised.includes(kind)?.62:.87)+assignmentDelay,.045,.42)),side);});
+    const mateStarts=Object.fromEntries(ids.map(id=>[id^1,motionStart(pos[id^1],vel[id^1],mob[id^1],Math.max(0,ready[id^1]-total,cl(mob[id^1].react*.64+coverDelay(ps[id^1],coord),.025,.36)),side)]));
     const stop=ball.T-.006;
     for(let t=Math.max(.075,cross.t+.004);t<stop;t+=.027) {
       const q=ballAt(ball,t),d=depth(side,q),incoming=P.ballVelocity(ball,t),incomingSpeed=Math.hypot(incoming.x,incoming.y,incoming.z);
@@ -474,10 +519,19 @@
           }
           const armSide=(q.y-foot.y)*signOf(side)*m.hand;
           const receiveBonus=serve?(ps[id].attrs['接发球']-85)*.0025:0;
+          const personalRead=(receptionSkill(ps[id],kind,q.z,d)-85)*.002;
           const stretch=special?0:.09*cl((geometry.extension-.73)/.27,0,1);
           const demand=receiveDemand(incomingSpeed,q.z,slack,geometry,ps[id].attrs['防守能力']);
           const pressure=down.includes(kind)?demand.pressure:0;
-          const quality=cl(.69+.24*Math.min(1,slack/.22)+.085*(q.z-1.2)-stretch+receiveBonus+(armSide<-.20?-.045:0)-.39*pressure,.27,.98)*(special?.quality||1);
+          const repeated=down.includes(kind)||kind==='drive'||kind==='push'?focusLoad[id]:0;
+          const defenceGap=ps[id^1].ratingRaw['防守能力']-ps[id].ratingRaw['防守能力'];
+          const resilience=cl(1+defenceGap*.025,.70,1.65);
+          const sustainedWeakness=(down.includes(kind)||kind==='drive'||kind==='push')?cl(defenceGap/26,0,1)*demand.pace*(.035+.09*cl(repeated/3,0,1)):0;
+          const focusedStress=cl(repeated*.060*resilience,0,.26)+sustainedWeakness;
+          // At fast defensive contacts, specific racket control under pace matters
+          // beyond all-round CA. Zero for all-rounders; no team or score bias.
+          const defendSpecialty=down.includes(kind)?cl((ps[id].ratingRaw['防守能力']-ps[id].personalRating)*.012,-.23,.16)*demand.pace:0;
+          const quality=cl(.69+.24*Math.min(1,slack/.22)+.085*(q.z-1.2)-stretch+receiveBonus+personalRead+(armSide<-.20?-.045:0)-.39*pressure-focusedStress+defendSpecialty,.27,.98)*(special?.quality||1);
           const mateStart=mateStarts[mate];
           const coverTime=mateStart.delay+motionShape(dist(mateStart.origin,cover),mob[mate]).total;
           const gap=Math.max(0,coverTime-t);
@@ -492,9 +546,9 @@
           const middle=ids.length===2&&Math.abs(pos[id].y-pos[mate].y)>1.2&&Math.abs(depth(side,pos[id])-depth(side,pos[mate]))<1.5&&Math.abs(q.y-(pos[id].y+pos[mate].y)*.5)<.60;
           // Tie-break only: central balls favor a feasible forehand without
           // changing its actual precision or ignoring a better backhand reach.
-          const seamPriority=middle&&!geometry.back?.055:0;
+          const seamPriority=middle?((!geometry.back?.055:0)+.004*(receptionSkill(ps[id],kind,q.z,d)-85))*coord.seam:0;
           const initiative=(frontChance?.18:rearChance?.20:0)+(frontChance&&combo?.front===id?.16:0);
-          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing-.16*gap-.14*Math.max(0,1.20-clear)+role+followBonus+seamPriority+(geometry.jump?(isRaised&&rearChance&&geometry.jumpHeight>=.25?1.20:.025):0)-(special?.type==='dive'?.10:0)-(exit?.012:0);
+          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing*(2-coord.seam)-.16*gap*(2-coord.coverage)-.14*Math.max(0,1.20-clear)*(2-coord.seam)+role*coord.rotation+followBonus*coord.linkage+seamPriority+(geometry.jump?(isRaised&&rearChance&&geometry.jumpHeight>=.25?1.20:.025):0)-(special?.type==='dive'?.10:0)-(exit?.012:0);
           const candidate={id,t,q,foot,quality,value,slack,prep:exit?0:prep,start:s,geometry,special,cover,prefix,exit,demand:down.includes(kind)?demand:null,speed:incomingSpeed};
           const slot=exit&&!special?movingBest:best;
           if(slot&&value<=slot.value)return;
@@ -594,7 +648,8 @@
     if(d>4.25&&q.z>1.85)return pt(local(side,1.62,0).x,cl(q.y*.63,-1.95,1.95));
     return pt(local(side,3.2,0).x,y>0?-1.48:1.48);
   }
-  function shapeTargets(t,form,pos,side,lane,coach,focus,contactFoot,plan,ready,total,kind) {
+  function shapeTargets(t,form,pos,side,lane,coach,focus,contactFoot,plan,ready,total,kind,ps) {
+    const coord=plan?.coord||{rotation:1,coverage:1};
     const ids=pair(t), state=ids.map(id=>id===focus&&contactFoot?contactFoot:pos[id]);
     const transition=['drive','push','block'].includes(kind)?coach.transition:'auto';
     const flatFront=transition==='press'?2.25:transition==='hold'?3.13:2.64;
@@ -609,10 +664,13 @@
       }
       let cost=ids.reduce((v,i)=>v+dist(state[i-ids[0]],result[i])*(i===focus?.55:1),0);
       if(form==='attack'){
-        if(plan?.front!=null&&first!==plan.front)cost+=.75; // avoid role oscillation
+        if(plan?.front!=null&&first!==plan.front)cost+=.75/coord.rotation; // lower chemistry is slower to exchange roles
         if(ready[first]-total>.35)cost+=2.8;
+        // Choose the front role by actual position and individual front/rear aptitude.
+        const front=ps[first].attrs,rear=ps[first^1].attrs;
+        cost-=.018*coord.rotation*(front['网前技术']-front['后场技术']+rear['后场技术']-rear['网前技术']);
         if(focus!=null&&contactFoot){const d=depth(side,contactFoot);if(d>3.6&&first===focus)cost+=2.2;if(d<2.4&&first!==focus)cost+=1.6;}
-      }else if((state[0].y<state[1].y)!==(first===ids[0]))cost+=.75;
+      }else if((state[0].y<state[1].y)!==(first===ids[0]))cost+=.75/coord.rotation;
       if(cost<bestCost){bestCost=cost;best=result;}
     }
     const result=best;
@@ -669,11 +727,19 @@
     }
     return {adjustments,unresolved};
   }
+  // Stable individual match-day variation. Higher challenge increases volatility,
+  // not mean ability. Neither the score nor a preselected winner enters this draw.
+  function matchForm(seed,id,difficulty=0){
+    const r=rng((seed^Math.imul(id+1,0x85ebca6b))>>>0);
+    const sd=1.45+cl((difficulty-5)*.67,0,5.5);
+    return cl(norm(r)*sd,-12,12);
+  }
   function initialPoint(x) {
     const r=rng(x.seed), server=x.server, right=x.right||[0,0], {hitter,receiver,court}=service(server,x.score,right);
     const keyPoint=Math.max(...x.score)>=12&&(Math.abs(x.score[0]-x.score[1])<=3||Math.max(...x.score)>=14);
-    const balance=matchupBalance(x.players);
-    const ps=x.players.flatMap((team,i)=>team.members.map(member=>({...profileFor(team,member,balance.shifts[i]),keyPoint})));
+    const ratings=x.players.map(team=>team.members.map(member=>personalCA(memberRatings(team,member))));
+    const ps=x.players.flatMap((team,t)=>team.members.map((member,i)=>({...profileFor(team,member,matchForm(x.matchSeed??x.seed,t*2+i,(ratings[t^1][0]+ratings[t^1][1])/2-ratings[t][i])),keyPoint})));
+    const chemistry=x.players.map((team,i)=>coordinationProfile(team,ps.slice(i*2,i*2+2)));
     const coaches=x.players.map(t=>normalizeTactics(t.coach));
     let pos=positions(server,x.score,x.ends,right),vel=ps.map(()=>pt(0,0)),walk=[0,0,0,0];
     const strain=(x.memberLoad?.strain||ps.map((_,i)=>x.strain[teamOf(i)])).slice();
@@ -684,12 +750,13 @@
     const side=i=>teamOf(i)^x.ends,serverSign=signOf(side(hitter))*(court?-1:1);
     let id=hitter, from=pt(pos[id].x+signOf(side(id))*.26,pos[id].y), h=1.09, quality=.94, prev=null;
     let total=0,winner=null,reason='',events=[],lastContact=null,peak=[0,0],contact=null;
-    const lastStroke=[null,null,null,null], ready=[0,0,0,0], teamPlans=[0,1].map(t=>({front:pair(t).sort((a,b)=>depth(side(a),pos[a])-depth(side(b),pos[b]))[0],intent:'neutral'}));
+    const focusLoad=(x.memberLoad?.focus||[0,0,0,0]).slice();
+    const lastStroke=[null,null,null,null], ready=[0,0,0,0], teamPlans=[0,1].map(t=>({front:pair(t).sort((a,b)=>depth(side(a),pos[a])-depth(side(b),pos[b]))[0],intent:'neutral',coord:chemistry[t].factors}));
     for(let n=0;n<128;n++) {
       const team=teamOf(id),opp=team^1,os=opp^x.ends,f=fatigue(),mob=ps.map((p,i)=>mdMobility(p,f[i]));
       const rivals=pair(opp);
       const kind=stroke(r,ps[id],coaches[team],prev,h,depth(side(id),from),quality,n,{...contact,plan:teamPlans[team],side:side(id),opponents:rivals.map(i=>pos[i]),partnerReady:ready[id^1]<=total,id});
-      const aim=target(r,kind,side(id),from,pos.map((p,i)=>({...p,hand:ps[i].handedness})),rivals,coaches[team],serverSign,pos[id^1],contact,ps[id],prev,n);
+      const aim=target(r,kind,side(id),from,pos.map((p,i)=>({...p,hand:ps[i].handedness})),rivals,coaches[team],serverSign,pos[id^1],contact,ps[id],prev,n,ps);
       const completed=teamPlans[team].combo?.stage==='follow'?teamPlans[team].combo:null;
       const newCombo=buildCombo(kind,side(id),id,from,aim,pos,ready,total,quality,coaches[team]);
       teamPlans[team].combo=newCombo;
@@ -699,8 +766,11 @@
       const legal=n?inCourt(ball.to,os):legalServe(ball.to,os,serverSign);
       const clearOut=!legal&&(Math.abs(ball.to.y)>3.27||depth(os,ball.to)>6.95||(!n&&depth(os,ball.to)<1.78));
       teamPlans[opp].combo=nextCombo(teamPlans[opp].combo,kind);
-      const search=netFault||clearOut?{hit:null,attempt:null}:intercept(ball,cross,n===0?[receiver]:rivals,pos,vel,mob,ps,os,kind,teamPlans[opp],ready,total,lastStroke,x.tacticalState?.[team],x.seed);
-      const hit=search.hit, chase=hit||((legal&&!netFault)?search.attempt:null);
+      const search=netFault||clearOut?{hit:null,attempt:null}:intercept(ball,cross,n===0?[receiver]:rivals,pos,vel,mob,ps,os,kind,teamPlans[opp],ready,total,lastStroke,x.tacticalState?.[team],x.seed,focusLoad);
+      const hit=search.hit;
+      const isPressure=['smash','half','kill','drive','push'].includes(kind);
+      for(const rival of rivals)focusLoad[rival]=hit?.id===rival&&isPressure?Math.min(5,focusLoad[rival]+1.25):Math.max(0,focusLoad[rival]-1.25);
+      const chase=hit||((legal&&!netFault)?search.attempt:null);
       let duration=hit?.t??(netFault?(cross?.t??ball.T):ball.T),outcome='return',terminal=null;
       if(netFault||(!hit&&!legal)){winner=opp;outcome=netFault?'net':'out';reason=netFault?'下网':n?'出界':'发球出界';terminal=n&&quality<.72?'forced_error':'unforced_error';}
       else if(!hit){winner=team;outcome='winner';reason='落地得分';terminal='winner';}
@@ -716,14 +786,14 @@
       if(['net','drop','block'].includes(kind)){
         form[team]=cross?.z>1.85?'flat':'attack';form[opp]='flat';
       }else if(['push','drive'].includes(kind)&&cross?.z>1.90){form[team]='defend';form[opp]='attack';}
-      const anchors=Object.assign({},shapeTargets(team,form[team],pos,side(id),aim.y,coaches[team],id,pos[id],teamPlans[team],ready,total,kind),
-        shapeTargets(opp,form[opp],pos,os,chase?.q.y??ball.to.y,coaches[opp],chase?.id,chase?.foot,teamPlans[opp],ready,total,kind));
+      const anchors=Object.assign({},shapeTargets(team,form[team],pos,side(id),aim.y,coaches[team],id,pos[id],teamPlans[team],ready,total,kind,ps),
+        shapeTargets(opp,form[opp],pos,os,chase?.q.y??ball.to.y,coaches[opp],chase?.id,chase?.foot,teamPlans[opp],ready,total,kind,ps));
       if(kind==='short'&&coaches[team].serve==='short_wide'){
         // The wide short serve opens a straight return corridor. Server owns front, partner protects central rear.
         anchors[id^1]=pt(local(side(id),4.58,0).x,cl(-.15*aim.y,-.55,.55));
       }
       if(newCombo&&form[team]!=='defend'){
-        const w=newCombo.type==='rear_press'?.95:form[team]==='attack'?.86:.36;
+        const w=cl((newCombo.type==='rear_press'?.95:form[team]==='attack'?.86:.36)*chemistry[team].factors.linkage,0,1);
         for(const [member,to] of [[newCombo.front,newCombo.frontTo],[newCombo.rear,newCombo.rearTo]])
           anchors[member]=pt(anchors[member].x*(1-w)+to.x*w,anchors[member].y*(1-w)+to.y*w);
       }
@@ -735,7 +805,7 @@
       if(chase) {
         anchors[chase.id]=chase.foot;
         // Cover the complementary zone while the selected player commits to contact.
-        const partner=chase.id^1, w=chase.special?.type==='dive'?.95:.55;
+        const partner=chase.id^1, w=cl((chase.special?.type==='dive'?.95:.55)*chemistry[opp].factors.coverage,0,1);
         anchors[partner]=pt(anchors[partner].x*(1-w)+chase.cover.x*w,anchors[partner].y*(1-w)+chase.cover.y*w);
         const mate=chase.id^1, sameLane=anchors[mate].y-chase.foot.y;
         if(Math.abs(anchors[mate].x-chase.foot.x)<1.2 && Math.abs(sameLane)<1.05)
@@ -744,7 +814,7 @@
       const plans=ps.map((p,i)=>{
         const receive=chase?.id===i;
         const plan=receive?receivingPath(pos[i],chase.foot,vel[i],mob[i],side(i),hit?duration:null,chase.start,hit?hit.prep:0,hit?hit.exit:0,chase.prefix):
-          motionPlan(pos[i],rootLimit(side(i),anchors[i]),vel[i],mob[i],Math.max(i===id?.10:cl(mob[i].react*.64,.065,.25),ready[i]-total),side(i));
+          motionPlan(pos[i],rootLimit(side(i),anchors[i]),vel[i],mob[i],Math.max(i===id?.10:cl(mob[i].react*.64+coverDelay(p,chemistry[teamOf(i)].factors),.025,.36),ready[i]-total),side(i));
         plan.walk=walk[i];return plan;
       });
       const coordination=coordinatePaths(plans,anchors,pos,vel,mob,side,chase,id,duration,ready,total,!!hit);
@@ -781,7 +851,7 @@
       events.push(e);total+=duration;
       for(const t of [0,1]){
         const [a,b]=pair(t);const front=teamPlans[t].combo?.front??(depth(side(a),anchors[a])<depth(side(b),anchors[b])?a:b);
-        teamPlans[t]={combo:teamPlans[t].combo,front,intent:form[t]==='attack'?'press':form[t]==='defend'?'cover':'neutral',chain:form[t]==='attack'?Math.min(6,(teamPlans[t].chain||0)+1):0};
+        teamPlans[t]={coord:chemistry[t].factors,combo:teamPlans[t].combo,front,intent:form[t]==='attack'?'press':form[t]==='defend'?'cover':'neutral',chain:form[t]==='attack'?Math.min(6,(teamPlans[t].chain||0)+1):0};
       }
       if(winner!==null)break;
       lastContact=P.ballVelocity(ball,hit.t);pos=end;vel=states.map(s=>s.vel);
@@ -792,19 +862,19 @@
     if(gameEnd)gamesAfter[winner]++;
     const matchEnd=gamesAfter[winner]===2,interval=!gameEnd&&!x.interval_done&&Math.max(...scoreAfter)===8;
     const rest=matchEnd?0:gameEnd?120:interval?60:23.6;
-    ps.forEach((p,i)=>{const rec=P.recoveryScale(p);strain[i]*=Math.exp(-rest*rec/32);carry[i]*=Math.exp(-rest*rec/5500);});
+    ps.forEach((p,i)=>{const rec=P.recoveryScale(p);strain[i]*=Math.exp(-rest*rec/32);carry[i]*=Math.exp(-rest*rec/5500);focusLoad[i]*=Math.exp(-rest*rec/26);});
     const tacticalState=[0,1].map(t=>({lost:t===winner?0:(x.tacticalState?.[t]?.lost||0)+1,serves:(x.tacticalState?.[t]?.serves||0)+(t===server?1:0),flicks:(x.tacticalState?.[t]?.flicks||0)+(t===server&&events[0]?.kind==='long'?1:0)}));
     return {discipline:'MD',rescueModel:2,number:x.total+1,game:x.history.length+1,ends:x.ends,server,
       serverPlayer:hitter,receiverPlayer:receiver,right,nextRight:afterPoint(right,server,winner,gameEnd),
       scoreBefore:x.score.slice(),scoreAfter,gamesBefore:x.games.slice(),gamesAfter,gameEnd,interval,matchEnd,
       nextScore:gameEnd&&!matchEnd?[0,0]:scoreAfter,winner,reason,events,duration:total,
-      fatigueStart:startFatigue,acutePeak:peak,fatigueEnd:means(fatigue()),strain:means(strain),carry:means(carry),
-      memberLoad:{strain,carry},memberFatigueStart,memberFatigueEnd:fatigue(),tacticalState,tacticalMemory:[[],[]],
+      chemistry, memberForm:ps.map(p=>p.matchForm), fatigueStart:startFatigue,acutePeak:peak,fatigueEnd:means(fatigue()),strain:means(strain),carry:means(carry),
+      memberLoad:{strain,carry,focus:focusLoad},memberFatigueStart,memberFatigueEnd:fatigue(),tacticalState,tacticalMemory:[[],[]],
       bodyProfiles:ps.map(p=>({name:p.name,height_cm:p.height_cm,handedness:p.handedness}))};
   }
   const comboLabel=e=>e.comboFollow?.executed&&e.comboFollow.attack?(e.comboFollow.type==='rear_press'?'下压续攻':'抢网续攻'):e.comboSetup?.type==='rear_press'?'前封后攻':e.comboSetup?.type==='take_net'?'抢网组织':'';
   const eventLabel=e=>e.specialRescue?.type==='dive'?'鱼跃 · '+labels[e.kind]:e.jumpSmash?'跳杀':labels[e.kind];
-  globalThis.SmashMD={point:initialPoint,service,positions,afterPoint,inCourt,legalServe,labels,forms,eventLabel,comboLabel,profileFor,matchupBalance,tech,shotSigma,decisionSpread,pointPressure,mdMobility,receiveDemand,MD_PHYS,rootLimit,attackChance,tacticFields,tacticDefault,normalizeTactics,phaseWeight};
+  globalThis.SmashMD={point:initialPoint,service,positions,afterPoint,inCourt,legalServe,labels,forms,eventLabel,comboLabel,profileFor,coordinationProfile,coverDelay,receptionSkill,tech,shotSigma,decisionSpread,pointPressure,mdMobility,receiveDemand,MD_PHYS,rootLimit,attackChance,tacticFields,tacticDefault,normalizeTactics,phaseWeight};
 })(globalThis.SmashParts);
 
 /* Same constructor/next/finish entry points for users of the spatial engine.
@@ -812,7 +882,7 @@
 (function (MD,S) {
   class DoublesMatch {
     constructor(pairs,seed=2027,target=15) {
-      if(target!==15)throw RangeError('MD v2.4 uses the career 15-point scoring system');
+      if(target!==15)throw RangeError('MD v2.9 uses the career 15-point scoring system');
       if(pairs.length!==2||pairs.some(team=>team.members?.length!==2))throw TypeError('Provide two partnerships of two players');
       this.players=pairs.map(p=>({...p,attrs:p.attrs||p.attributes,raw:p.raw||p.attributes||p.attrs}));
       this.seed=seed>>>0;this.server=this.seed%2;this.ends=(this.seed>>>1)%2;this.target=target;
@@ -823,7 +893,7 @@
     next(detail=true) {
       if(this.done)return null;
       const game=MD.point({...this,seed:(this.seed+Math.imul(this.total,0x9e3779b1))>>>0,
-        history:this.gameScores,interval_done:this.intervalTaken,detail});
+        matchSeed:this.seed,history:this.gameScores,interval_done:this.intervalTaken,detail});
       this.total++;this.right=game.nextRight.slice();this.server=game.winner;this.games=game.gamesAfter.slice();this.score=game.nextScore.slice();
       this.strain=game.strain;this.carry=game.carry;this.memberLoad=game.memberLoad;this.tacticalState=game.tacticalState;
       this.done=game.matchEnd;if(this.done)this.winner=game.winner;

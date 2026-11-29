@@ -163,12 +163,13 @@ def settle(s,e,v):
     played={i for m in s['matches'] if m['event_id']==e['id'] and m.get('log_available',True) and (not v.get('qualification') or m['stage'] not in ('Q1','Q2','Q3')) for i in (m['a'],m['b'])}
     rank.award(s,e,v['placements'],played);v['prizes']={};lvl=e['level']
     for i,stage in v['placements'].items():
-        p=player(s,int(i));gross=round(PRIZE[lvl]*[1,.5,.25,.125,.06,.03,.01,0][stage]) if p['id'] in played else 0;share=round(gross*.3) if p['id'] in s['club']['roster'] else 0
+        p=player(s,int(i));gross=round(PRIZE[lvl]*[1,.5,.25,.125,.06,.03,.01,0][stage]) if p['id'] in played else 0;share=round(gross*.3) if p['id'] in s['club']['roster'] and not s.get('md_development_version') else 0
         v['prizes'][i]={'gross':gross,'club':share,'player':gross-share}
         if share:pay(s,share,'prize_share',event_id=e['id'],player_id=p['id'])
-        if stage==0 and p['id'] in played and p['id'] in s['club']['roster']:
+        if stage==0 and p['id'] in played and p['id'] in s['club']['roster'] and not s.get('md_development_version'):
             bonus(s,p,BONUS[lvl],e['id']);s['club']['reputation']=min(100,s['club']['reputation']+REP[lvl]);title_reward(s,e,p)
-    v['settled']=True;s['registrations'][e['id']]['phase']='completed';refresh_interest(s)
+    v['settled']=True;s['registrations'][e['id']]['phase']='completed'
+    if not s.get('md_development_version'):refresh_interest(s)
 
 def unavailable(s,e,i):
     if i is None:return True
@@ -244,7 +245,15 @@ def play(s,eid,until='match',retire_id=None,fast=False,skip_plan=None):
     for k,i in enumerate((a,b)):
         p=player(s,i);p['season_stats']['wins' if i==winner else 'losses']+=1;finish(p,m,k);f=p['fitness'];rr=rng(s,'injury',eid,item['serial'],i);prob=clip(.002+.0015*f['residual']+.0012*f['chronic']+.001*max(0,p['age']-29)+.0003*max(0,85-p['attributes']['身体素质']),0,.05)
         if f['injury_penalty']==0 and rr.random()<prob:
-            u=rr.random();lo,hi,pen=(1,3,1) if u<.70 else (4,14,3) if u<.95 else (15,56,5) if u<.995 else (57,180,10);f['injury_penalty']=pen;f['status']='injured';inj={'until':dateadd(s['date'],rr.randint(lo,hi)),'penalty':pen,'event':eid};s['v42']['injuries'][str(i)]=inj;s['v42']['injury_history'].append({'player_id':i,'date':s['date'],**inj})
+            u=rr.random();lo,hi,pen=(1,3,1) if u<.70 else (4,14,3) if u<.95 else (15,56,5) if u<.995 else (57,180,10);f['injury_penalty']=pen;f['status']='injured';inj={'until':dateadd(s['date'],rr.randint(lo,hi)),'penalty':pen,'event':eid}
+            if s.get('md_development_version') and len(p.get('members',[]))==2:
+                # Keep the existing pair-level incidence and withdrawal rules. Attribute
+                # a new career injury using the observed workload and individual age/body.
+                distances=[sum(row.get('member_distance',[0]*4)[2*k+j] for row in m.log) for j in (0,1)]
+                total=sum(distances) or 1
+                weights=[max(.2,.6+distances[j]/total+.035*max(0,q['age']-28)+.012*max(0,85-q['attributes']['身体素质'])) for j,q in enumerate(p['members'])]
+                draw=rng(s,'md25_injury_member',eid,item['serial'],i).random()*sum(weights);inj['member']=0 if draw<weights[0] else 1
+            s['v42']['injuries'][str(i)]=inj;s['v42']['injury_history'].append({'player_id':i,'date':s['date'],**inj})
     return complete(s,e,v,item,{'winner':winner,'history':m.history,'outcome':outcome})
 
 def advance_day(s,auto=False):

@@ -7,12 +7,13 @@ from match_engine import match_statistics, restore_match
 from analytics import player_report
 from md_pairs import make_members
 import qualification as qual
+import md_chemistry as chemistry
 import career_news as news
 from career_setup import complete_body
 from career_helpers import dateadd
 from attributes import ability
 from legacy_rally import ATTR
-from growth import training_state, set_training
+from md_development import initialize as md_init, plans as training_state, plan as set_training, daily_ages
 S=None
 ROSTER=json.loads((ROOT/'players.json').read_text())
 BASE=json.loads((ROOT/'players.json').read_text())
@@ -23,8 +24,9 @@ def roster_preview():
     s=m.create(42,roster_input=ROSTER)
     return [person(p) for p in s['players']]
 def person(p):
-    keys='id name zh country members discipline rank points race_points ability age age_verified age_basis height_cm handedness external_rating profile_confidence profile_sources profile_version style_evidence bwf_rank bwf_points history_sample_count profile_basis dob_source birthdate_source career_birthdate origin profile_style synthetic_archetype attributes_status attributes potential_estimate fitness season_stats career_stats retired_date retired_rank debut_date debut_CA'.split()
+    keys='id name zh country members discipline rank points race_points ability age age_verified age_basis height_cm handedness external_rating profile_confidence profile_sources profile_version style_evidence bwf_rank bwf_points history_sample_count profile_basis dob_source birthdate_source career_birthdate origin profile_style synthetic_archetype attributes_status attributes potential_estimate fitness season_stats career_stats retired_date retired_rank debut_date debut_CA member_retirement_review'.split()
     out={k:p[k] for k in keys if k in p}
+    if p.get("chemistry"):out["chemistry"]=chemistry.state(p)
     return out
 
 def public_match(item,active=None,record=None):
@@ -124,7 +126,7 @@ def match_pending(s):
                     players={p['id']:p for p in s['players']}
                     match=old.start_match_v71(s,eid,it['a'],it['b'],it['stage'],it['serial'])
                     out['server'],out['ends']=match.server,match.ends
-                    out['body_profiles']=[{k:players.get(i,{}).get(k) for k in ('height_cm','handedness','members')} for i in (it['a'],it['b'])]
+                    out['body_profiles']=match.body_profiles
                 coach=s.get('coach_current',{})
                 out['coach_plans']={k:clean_plan(v) for k,v in coach.get('plans',{}).items()} if coach.get('key')==[eid,it['serial'],it['a'],it['b']] else {}
                 return out
@@ -175,7 +177,7 @@ def fictionalize(s):
             else:p.pop('zh',None)
             for k in ('height_cm','handedness'):
                 if not p.get(k):p[k]=base[k]
-            p.update(real=False,profile_provenance='排名参考的虚构组合',profile_version='md-2.4',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
+            p.update(real=False,profile_provenance='排名参考的虚构组合',profile_version='md-2.5',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
             p.pop('profile_sources',None);p.pop('external_rating',None)
         if p.get("origin") not in ("opening_roster","user_created") and p.get("members"):
             for member in p["members"]:member["name"]=chinese_member_name(member["name"])
@@ -191,6 +193,7 @@ def fictionalize(s):
     s['rules']['profile_dataset']='排名参考的虚构男双组合'
 
 def view(s):
+    for pair in s['players']:daily_ages(s,pair)
     roster=[athlete_identity(s)] if athlete_identity(s) is not None else []; hist=[r for r in s['matches'] if set((r['a'],r['b']))&set(roster)]
     # Non-played outcomes are stored in event results rather than match archive.
     for eid,v in s['v42']['events'].items():
@@ -253,10 +256,14 @@ def detail(s,eid):
         direct,entrants=qual.split(e,r.get('entries',[]));q=dict(direct=direct,entrants=entrants,groups=[],winners=[],eliminated={},finished=False,main_entries=[]) if entrants else None
     return dict(event=e,draw_policy=v.get('draw_policy','legacy'),seeds=v.get('seeds',{}),qual_seeds=v.get('qual_seeds',{}),main_slots=v.get('main_slots',[]),qualification=q,entries=v.get('entries',r.get('entries',[])),reserves=r.get('reserves',[]),groups=v.get('groups',[]),results=v.get('results',[]),queue=v.get('queue',[])[v.get('cursor',0):],placements=v.get('placements',{}),withdrawn=r.get('withdrawn',{}),schedule=v.get('queue',[]),days=v.get('days',{}),standings=group_standings(s,e,v,r,any(x['id']==eid for x in s['calendar'])),group_complete='group_order' in v,advance_per_group=v.get('advance_per_group',1))
 
-def growth_detail(s,pid):
+def growth_detail(s,pid,member=None):
     p=next((p for p in s['players']+s['retired_players'] if p['id']==pid),None)
     if p is None:raise ValueError('球员不存在')
     rows=sorted((r for r in s.get('growth_history_v53',[]) if r['player_id']==pid),key=lambda r:r['date'])
+    if member is not None:
+        if type(member) is not int or member not in (0,1):raise ValueError('无效搭档')
+        q=p['md_development'][member]; rows=[r for r in s.get('growth_history_md25',[]) if r.get('member')==q['growth_seed_id']]
+        return dict(player_id=pid,member=member,date=p.get('retired_date',s['date']),debut_date=q['development_start'],debut_CA=q['debut_CA'],current_CA=q['ability'],current_PA=q['potential_estimate'],rows=rows,annual=[])
     # Existing records include exact weekly CA/group deltas. Do not invent older individual attributes or PA.
     return dict(player_id=pid, date=p.get('retired_date',s['date']), debut_date=p.get('debut_date',s['date']), debut_CA=p.get('debut_CA',p['ability']), current_CA=p['ability'], current_PA=p.get('potential_estimate'), rows=[{k:r[k] for k in ('date','ability_before','ability_after','group_delta','attribute_delta','pa_before','pa_after','phase','matches_84d','load_factor','injury_factor','training_allocation','training_focus_days','training_legacy_days') if k in r} for r in rows], annual=[dict(year=y['year'],CA=q['ability'],rank=q['rank']) for y in s['career_history'] for q in y['players'] if q['id']==pid])
 
@@ -283,8 +290,16 @@ def custom_entry(raw):
     partner_height=number('partner_height',140,200,True)
     partner_hand=raw.get('partner_hand')
     if partner_hand not in ('left','right'):raise ValueError('请选择搭档持拍手')
+    partner_age=number('partner_age',16,40,True) if 'partner_age' in raw else age
+    partner_pa=number('partner_potential',35,99) if 'partner_potential' in raw else pa
+    partner_attrs=raw.get('partner_attributes',attrs)
+    if not isinstance(partner_attrs,dict) or set(partner_attrs)!=set(ATTR) or any(type(v) not in (int,float) or not math.isfinite(v) or not 35<=v<=99 for v in partner_attrs.values()):raise ValueError('搭档16项属性须在35–99之间')
+    if partner_pa<ability(partner_attrs):raise ValueError('搭档潜力不能低于当前CA')
     names=[name.strip(),partner];pair_name=' / '.join(names)
     members=make_members(names,tuple(names),[(height,hand),(partner_height,partner_hand)])
+    for mem, aa, pp, ag in zip(members,(attrs,partner_attrs),(pa,partner_pa),(age,partner_age)):
+        mem.update(attributes=dict(aa),initial_potential=pp,age=ag)
+    attrs={k:(attrs[k]+partner_attrs[k])/2 for k in ATTR};ca=ability(attrs);pa=(pa+partner_pa)/2;age=round((age+partner_age)/2)
     return dict(name=pair_name,zh=pair_name,members=members,discipline='MD',gender='male',country=country,age=age,age_verified=False,age_basis='custom fictional age',dob=f'{2027-age}-01-01',height_cm=height,handedness=hand,ability=ca,attributes=attrs,potential_hidden=pa,real=False,profile_style='自建组合',profile_provenance='玩家自定义属性',profile_basis='user_created',profile_version='14.1-custom',bwf_points=0)
 
 def handle(action,data):
@@ -300,8 +315,8 @@ def handle(action,data):
             if not isinstance(ids,list) or len(ids)!=1 or type(ids[0]) is not int or not 1<=ids[0]<=len(roster):raise ValueError('请选择一对搭档开启组合生涯')
         S=m.create(int(data.get('seed',secrets.randbits(32))),roster_input=roster,selected=ids)
         if 'custom' in data:
-            own=next(p for p in S['players'] if p['id']==ids[0]);own['origin']='user_created';own['birthdate_source']='玩家自建生日';S['rules']['custom_player']=True
-        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-2.4';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='排名参考的虚构男双组合';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
+            own=next(p for p in S['players'] if p['id']==ids[0]);own['origin']='user_created';own.pop('chemistry',None);chemistry.ensure(own,S['date']);own['birthdate_source']='玩家自建生日';S['rules']['custom_player']=True
+        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-2.9';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='排名参考的虚构男双组合';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);md_init(S);news.initialize(S);result={'new':True}
     elif action=='restore':
         s=json.loads(data['save']);
         if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('此存档使用不兼容的旧版名单。请开启新生涯或导入 v2.3/v2.4 存档。')
@@ -329,7 +344,7 @@ def handle(action,data):
             if s['date']!=patch['date'] or it['serial']!=patch['serial'] or not v['active']:raise ValueError('增量存档与生涯存档不匹配')
             v['active']=patch['active']
         migrate_athlete(s)
-        fictionalize(s);news.initialize(s)
+        fictionalize(s);md_init(s);news.initialize(s)
         valid={x['id'] for x in s.get('registration_inbox',[])}
         s['registration_inbox_read']=sorted(set(s.get('registration_inbox_read',[])) | (set(data.get('inbox_read_patch') or []) & valid))
         old.prune_match_archive(s,migrate=True);view(s);S=s;result={'restored':True}
@@ -346,18 +361,20 @@ def handle(action,data):
             return {'prefetched':True}
         if action=='checkpoint':return {'save':json.dumps(S,ensure_ascii=False,separators=(',',':'))}
         if action=='player_report':return {'report':player_report(S,int(data['id']))}
-        if action=='growth':return {'growth':growth_detail(S,int(data['id']))}
+        if action=='growth':return {'growth':growth_detail(S,int(data['id']),data.get('member'))}
         if action=='event':return {'detail':detail(S,data['event'])}
-        if action in ('entry','withdraw','coach','play') and not S['club']['roster']:raise ValueError('个人生涯已结束')
-        if action=='select':raise ValueError('个人生涯身份固定，不能更换球员')
-        elif action=='training':
+        if action in ('entry','withdraw','coach','play') and not S['club']['roster']:raise ValueError('组合生涯已结束')
+        if action=='select':raise ValueError('组合生涯身份固定，不能更换搭档')
+        elif action in ('training','pair_training'):
             own=next((p for p in S['players'] if p['id']==athlete_identity(S)),None)
-            if not own or not S['club']['roster'] or data.get('id')!=own['id']:raise ValueError('仅可调整现役生涯球员的训练计划')
-            set_training(own,S['date'],data.get('focus'));result={'training':True}
+            if not own or not S['club']['roster'] or data.get('id')!=own['id']:raise ValueError('仅可调整现役生涯组合的训练计划')
+            if action=='pair_training':chemistry.set_plan(own,S['date'],data.get('focus'))
+            else:set_training(own,S['date'],data.get('member',0),data.get('focus'))
+            result={'training':True}
         elif action=='entry':reg.submit(S,data['event'],[int(i) for i in data['ids']]);result={'submitted':True,'event':data['event']}
         elif action=='withdraw':old.withdraw(S,data['event'],int(data['id']),data.get('reason','voluntary'));result={'withdrawn':True}
         elif action=='run':
-            if not S['club']['roster']:raise ValueError('个人生涯已结束，请查看生涯历史')
+            if not S['club']['roster']:raise ValueError('组合生涯已结束，请查看生涯历史')
             skip_plan=clean_plan(data['skip_plan'],strict=True) if 'skip_plan' in data else None
             stop_event=data.get('stop_event')
             if stop_event is not None:
@@ -391,7 +408,7 @@ def handle(action,data):
         else:raise ValueError('未知操作')
     S['rules']['engine']='SMASH MD 1.1 four-player spatial kernel; compact background events'
     S['rules']['registration']='station-day entry and draw; one overlapping event per managed team; existing frozen entries preserved'
-    S['ui_revision']='MD-2.4'
+    S['ui_revision']='MD-2.9'
     if compact_point:
         pending=match_pending(S);active=S['v42']['events'][data['event']]['active']
         # Only transmit the new display row; persist the active match independently of the world archive.

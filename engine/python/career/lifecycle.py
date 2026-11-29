@@ -46,7 +46,10 @@ def retirement(p,s):
     return hazard,'age / decline / injury risk'
 
 def retire(s,p,day,prob,reason):
-    pid=p['id'];c=s['club'];o=p.get('contract');p['age']=age_at(p,day)
+    pid=p['id'];c=s['club'];o=p.get('contract');p['age']=round(sum(age_at(q,day) for q in p['md_development'])/2) if p.get('md_development') else age_at(p,day)
+    if p.get('md_development'):
+        for i,(m,q) in enumerate(zip(p['members'],p['md_development'])):
+            m['age']=q['age']=age_at(q,day);m['career_status']='退役' if p.get('member_retirement_review',[{},{}])[i].get('retiring') else '组合结束'
     if pid in c['roster']:c['roster'].remove(pid)
     if o:
         s['contract_archive'].append({'player_id':pid,**copy.deepcopy(o),'end':min(day,o['end'])})
@@ -70,7 +73,7 @@ def intake(s,day,n):
         ca=round(r.uniform(*ca_range),4);pa=round(max(ca,r.uniform(*pa_range)),4)
         # IDs are world-unique; names intentionally visibly fictional, not real players.
         names=member_names(country,(s['world_seed'],pid),used);used.update(names)
-        name=' / '.join(names);members=make_members(names,(s['world_seed'],pid))
+        name=' / '.join(names);members=make_members(names,(s['world_seed'],pid));members[0]['age']=max(17,age+r.choice([-1,0,1]));members[1]['age']=max(17,age+r.choice([-1,0,1]))
         attrs,style=synthetic_profile((s['world_seed'],'youth75',pid),ca)
         entries.append({'name':name,'members':members,'discipline':'MD','gender':'male','country':country,'age':age,'ability':ability(attrs),'attributes':attrs,'potential_hidden':pa,'growth_factor':r.uniform(1.15,1.65),'decline_factor':r.uniform(.75,1.35),'peak_age':r.randint(24,29),'real':False})
         month,date=r.randint(1,12),r.randint(1,28);birth=str(dt.date(int(day[:4])-age-int((month,date)>(1,1)),month,date));meta.append((pid,birth,tier,style))
