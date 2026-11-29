@@ -4,7 +4,7 @@ const MDQuick=(()=>{
   const styleLabels={attack:'进攻',defense:'防反',net:'网前',control:'拉吊',allround:'均衡'};
   function field(){return preview.length?preview:globalThis.MDQuickPairs;}
   function teams(){return game.ids.map(id=>field()[id]);}
-  function options(index){return field().map((x,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(x.name)+'</option>').join('');}
+  function options(index){return field().map((x,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(x.name)+' · CA '+Number(x.ability??SmashParts.ATTR.reduce((v,k,j)=>v+(x.attributes?.[k]??85)*(j<7?.45/7:j<12?.35/5:.20/4),0)).toFixed(1)+'</option>').join('');}
   function coachPanel(i){return `<details class="md-coach" ${i===0?'open':''}><summary>${i?'B':'A'} 组男双战术 · 下一分生效</summary><div class="md-coach-grid">${SmashMD.tacticFields.map(([k,label,opts])=>`<label>${label}<select title="${esc(opts.auto[1])}" id="qTactic-${k}-${i}">${Object.entries(opts).map(([v,t])=>`<option value="${v}">${esc(t[0])}</option>`).join('')}</select></label>`).join('')}</div></details>`;}
   function readCoach(i){return SmashMD.normalizeTactics(Object.fromEntries(SmashMD.tacticFields.map(([k])=>[k,$('qTactic-'+k+'-'+i).value])));}
   function open(){
@@ -13,7 +13,7 @@ const MDQuick=(()=>{
       history:[],right:[0,0],total:0,interval_done:false,strain:[0,0],carry:[0,0],chronic:[0,0],tacticalState:[],done:false};
     game.server=game.seed%2;game.ends=(game.seed>>>1)%2;
     rally=null;clock=0;tick=0;speed=1;paused=true;auto=false;skipMode=null;book=[];lastPaint='';spatialArena.setCamera('medium');
-    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v1.9</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
+    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v2.2</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
       <section class="md-quick-body"><div class="md-quick-match"><div class="md-score" id="quickScore"></div>
       <div class="md-stage"><canvas id="spatialCourt" aria-label="男双四人球场"></canvas></div>
       <div class="md-quick-controls"><button class="primary" id="mdGo" onclick="MDQuick.toggle()">开始第一分</button><button id="mdReplay" onclick="MDQuick.replay()" disabled>回放本分</button>
@@ -50,8 +50,9 @@ const MDQuick=(()=>{
     $('quickNames').innerHTML=names.flatMap((team,t)=>team.members.map((m,k)=>{
       const i=t*2+k,v=stats[i],f=Math.round(load?.[i]||0);return `<div class="md-person"><div class="md-person-name"><i class="md-dot ${t?'away':''}"></i><b>${t?'B':'A'}${k+1}</b> ${esc(m.name)} <small>${esc(m.role||'')}</small></div><div class="md-person-load"><span id="qLoadText${i}">负荷 ${f}/75</span><progress id="qLoad${i}" max="75" value="${f}"></progress></div><small>击球 ${v.hits} · 跑动 ${v.distance.toFixed(0)}m · 制胜 ${v.winners} · 失误 ${v.errors}</small></div>`;})).join('');
     const sec=list.reduce((s,x)=>s+x.duration,0),shots=list.reduce((s,x)=>s+x.shots,0);
+    const won=[0,0];for(const point of list)won[point.winner]++;
     const avoided=list.reduce((s,x)=>s+x.adjustments,0),conflicts=list.reduce((s,x)=>s+x.unresolved,0);
-    $('quickMetrics').textContent=list.length?`${list.length} 分 · ${(shots/list.length).toFixed(1)} 拍/回合 · ${(sec/list.length).toFixed(1)} 秒/回合 · 避让调整 ${avoided} · 残余近身 ${conflicts}`:'三局两胜 · 每局 15 分';
+    $('quickMetrics').textContent=list.length?`${list.length} 分 · A/B 得分率 ${(100*won[0]/list.length).toFixed(1)}% / ${(100*won[1]/list.length).toFixed(1)}% · ${(shots/list.length).toFixed(1)} 拍/回合 · ${(sec/list.length).toFixed(1)} 秒/回合 · 避让调整 ${avoided} · 残余近身 ${conflicts}`:'三局两胜 · 每局 15 分';
     $('qA').disabled=$('qB').disabled=!!rally||!!skipMode;
     $('qAuto').disabled=!!skipMode||!!(game.done&&finished);
     for(let i=0;i<2;i++)for(const [key] of SmashMD.tacticFields)$('qTactic-'+key+'-'+i).disabled=!!skipMode;
@@ -79,7 +80,7 @@ const MDQuick=(()=>{
     for(const e of rally.events){members[e.hitter].hits++;e.memberDistance.forEach((d,i)=>members[i].distance+=d);
       if(e.terminal==='winner')members[e.hitter].winners++;else if(e.terminal?.endsWith('_error'))members[e.hitter].errors++;
       adjustments+=e.coordination?.adjustments||0;unresolved+=e.coordination?.unresolved||0;}
-    book.push({shots:rally.events.length,duration:rally.duration,members,adjustments,unresolved});
+    book.push({winner:rally.winner,shots:rally.events.length,duration:rally.duration,members,adjustments,unresolved});
   }
   function repaint(){
     if(!game||!$('quickScore'))return;
@@ -96,7 +97,7 @@ const MDQuick=(()=>{
       $('quickShots').innerHTML=rally.events.slice(0,e.n).map(q=>`<div><small>${q.n}</small><span>${esc(name(q.hitter))}</span><b>${SmashMD.eventLabel(q)}</b></div>`).join('');
       $('quickShots').scrollTop=$('quickShots').scrollHeight;
       $('quickLine').textContent=done?`${teams()[rally.winner].name}${rally.matchEnd?' 赢得全场':rally.gameEnd?' 赢得本局':' 得分'} · ${rally.reason} · ${rally.events.length} 拍 / ${rally.duration.toFixed(2)} 秒`:
-        `第 ${e.n} 拍 · ${name(e.hitter)} · ${SmashMD.eventLabel(e)}　｜　A 组 ${SmashMD.forms[e.formation[0]]} / B 组 ${SmashMD.forms[e.formation[1]]}${SmashMD.comboLabel(e)?' · '+SmashMD.comboLabel(e):''}`;
+        `第 ${e.n} 拍 · ${name(e.hitter)} · ${SmashMD.eventLabel(e)} · 离拍 ${Math.round((e.launchSpeed??(spatialKmh(e.ball,0)/3.6))*3.6)} km/h${Number.isFinite(e.incomingSpeed)?` / 来球 ${Math.round(e.incomingSpeed*3.6)} km/h`:""}　｜　A 组 ${SmashMD.forms[e.formation[0]]} / B 组 ${SmashMD.forms[e.formation[1]]}${SmashMD.comboLabel(e)?' · '+SmashMD.comboLabel(e):''}`;
       if(!done&&clock>=0){matchAudio.hit(e);const values=e.n===1?rally.memberFatigueStart:rally.events[e.n-2].memberFatigue;values?.forEach((f,i)=>{$('qLoadText'+i).textContent='负荷 '+Math.round(f)+'/75';$('qLoad'+i).value=f;});}
     }
   }

@@ -1,4 +1,4 @@
-/* SMASH MD 1.9. A point is resolved from the four movement paths and one shuttle.
+/* SMASH MD 2.2. A point is resolved from the four movement paths and one shuttle.
    Team IDs 0/1 are used by the career. Court IDs are A1,A2,B1,B2 (0..3). */
 (function (P) {
   'use strict';
@@ -13,6 +13,23 @@
   const signOf = side => side === 0 ? 1 : -1;
   const netHeight = y => 1.524 + .026 * Math.min(1, Math.abs(y) / width);
   const down = ['smash', 'half', 'kill'];
+  // MD-specific parameters. Speed is an instantaneous physical ceiling, not
+  // the average speed across a match; these are gameplay calibration values.
+  const MD_PHYS=Object.freeze({speed:1.045,acceleration:1.08,braking:1.06,smash:108,half:77,kill:77,drive:66,push:44,lift:76});
+  function mdMobility(p,f){
+    const m=mobility(p,f);
+    return {...m,mdRunoff:true,mdAthlete:true,v:Math.min(7.1,m.v*MD_PHYS.speed),acc:m.acc*MD_PHYS.acceleration,
+      brakeScale:m.brakeScale*MD_PHYS.braking,maxZ:Math.min(m.body.maxZ,m.maxZ+.11)};
+  }
+  // Incoming velocity at the racket, not the opponent's launch speed.
+  // Fast returns are harder to cushion when late or stretched. This modifies
+  // contact quality once and the set of preferred shots, not player attributes.
+  function receiveDemand(speed,h,slack,geometry,defense){
+    const pace=cl((speed-8)/18,0,1),late=cl(1-slack/.24,0,1),stretch=cl(((geometry?.extension??.8)-.72)/.28,0,1);
+    const control=cl(.48*(1-late)+.24*(1-stretch)+.28*cl(.682+(defense-85)/38,0,1),0,1);
+    const pressure=pace*(1-.66*control)*cl(1.10-(h-.5)*.13,.72,1.12);
+    return {speed,pace,control,pressure};
+  }
   const raised = ['lift', 'clear', 'long'];
   const labels = {short:'反手短发',long:'反手偷后场',drive:'平抽',push:'推中场',lift:'挑后场',
     net:'搓放网前',kill:'封网扑球',smash:'后场重杀',half:'点杀',drop:'吊球',block:'接杀挡网',clear:'高远球'};
@@ -67,18 +84,42 @@
     kill:[['网前技术',.65],['杀球进攻',.35]],net:[['网前技术',.85],['拉吊控球',.15]],
     lift:[['防守能力',.65],['后场技术',.35]],block:[['防守能力',.70],['网前技术',.30]]};
   const tech=(p,k)=>TECH[k].reduce((v,[a,w])=>v+p.attrs[a]*w,0);
-  function profileFor(team,member){
-    const raw={},attrs={};
+  // CA is a summary, not a win-probability input. Preserve the pair's rated
+  // baseline when complementary generated roles meet the 35/99 bounds.
+  const RATING_SCALE=.88;
+  const formSkills=new Set(P.ATTR.slice(0,9).concat(['灵活性']));
+  function memberRatings(team,member){
+    const source=team.raw??team.attributes??team.attrs??{};
+    return Object.fromEntries(P.ATTR.map(k=>{
+      const base=cl(source[k]??85,35,99), limit=Math.min(base-35,99-base);
+      return [k,cl(member.attributes?.[k]??member.attrs?.[k]??(base+cl(member.delta?.[k]||0,-limit,limit)),35,99)];
+    }));
+  }
+  function profileFor(team,member,commonShift=0){
+    const raw=memberRatings(team,member),attrs={};
+    const source=team.raw??team.attributes??team.attrs??{};
     for(const k of P.ATTR){
-      const base=team.raw?.[k]??team.attrs?.[k]??85;
-      const personal=member.attributes?.[k]??member.attrs?.[k]??(base+(member.delta?.[k]||0));
-      const common=team.formAdjustment??((team.attrs?.[k]??base)-base);
-      raw[k]=cl(personal,35,99);
-      attrs[k]=cl(85+.78*(raw[k]-85)+common,35,99);
+      const base=cl(source[k]??85,35,99);
+      const common=team.formAdjustment??((team.raw&&team.attrs?.[k]!=null?team.attrs[k]:base)-base);
+      attrs[k]=cl(85+RATING_SCALE*(raw[k]+commonShift-85)+(formSkills.has(k)?cl(common,-15,10):0),35,99);
     }
-    // Legacy mobility blends attrs/raw; equal values avoid a second adjustment.
     return {...member,attrs,raw:{...attrs},physicalRaw:raw};
   }
+  // Matchup calibration: compress only the coherent difference across all
+  // rated skills, not isolated strengths or weaknesses. Use pre-form member
+  // ratings; both sides receive opposite shifts, once, in profileFor.
+  function matchupBalance(teams){
+    const profiles=teams.map(t=>t.members.map(m=>memberRatings(t,m)));
+    const diffs=P.ATTR.map(k=>(profiles[0][0][k]+profiles[0][1][k]-profiles[1][0][k]-profiles[1][1][k])/2);
+    const mean=diffs.reduce((a,b)=>a+b,0)/diffs.length,ordered=diffs.slice().sort((a,b)=>a-b);
+    const median=(ordered[7]+ordered[8])/2;
+    const common=Math.sign(mean)*Math.min(Math.abs(mean),Math.max(0,Math.sign(mean)*median));
+    const retain=Math.min(.82,.32+.014*Math.abs(common));
+    const shift=(1-retain)*common/2;
+    return {common,retain,shifts:[-shift,shift]};
+  }
+  function decisionSpread(p){return cl(1.35*Math.exp((85-p.attrs['战术意识'])*.040),.72,2.7);}
+  function pointPressure(p){return p.keyPoint?cl(Math.exp((85-p.attrs['抗压能力'])*.014),.82,1.22):1;}
   const tacticFields=[["serve","发球布置",{"auto":["混合发球","以短发为主，偶尔偷后场"],"short_t":["短发内角","压缩接发角度，准备第三拍"],"short_wide":["短发外角","拉开接发球员，搭档保护中路"],"flick":["偷后场变化","增加后场偷发，仍以短发为主"]}],["receive","接发抢攻",{"auto":["见高就扑","可下压必下压，其余按来球处理"],"push":["推压中后场","非扑杀机会优先低平推抽"],"net":["抢网逼挑","低位优先搓放逼对手起球"]}],["third","第三拍衔接",{"auto":["自主续攻","根据第二拍高度继续抢主动"],"press":["第三拍平压","不能直接扑杀时优先推抽压迫"],"net":["第三拍抢网","低位优先网前组织，搭档守后场"]}],["attack","连续下压落点",{"auto":["自主寻弱点","结合部、追身及空当综合选择"],"seam":["压两人结合部","连续下压中间责任区"],"body":["追身压迫","针对接杀球员身体及持拍侧"],"straight":["直线下压","优先直线，缩短球路并方便封网"],"member1":["集中压制对方1号","可行时集中打对方1号防区"],"member2":["集中压制对方2号","可行时集中打对方2号防区"]}],["defense","接杀分球",{"auto":["自主分球","避开封网，不能反击则挑球"],"split":["斜线挡网","优先避开对手网前封锁侧"],"drive":["平抽反击","有低平出球条件时优先反抽推压"],"deep":["高深挑球解围","低位被动时优先挑深，争取双人恢复"]}],["cover","前场封锁",{"auto":["随球封网","根据己方下压线路与搭档站位覆盖"],"straight":["重点封直线","前场向预期直线回球侧适度移动"],"middle":["重点封中路","优先保护结合部和平抽通道"],"tight":["前压封扑","更靠近球网，但身后空当增加"]}],["transition","平抽攻防转换",{"auto":["动态分工","根据触球点自动保持前后或并排"],"press":["抢前半步","平抽相持时前位球员提前压迫，搭档保护后方"],"hold":["并排保护","平抽时保持更均衡的左右覆盖，不放弃下压机会"]}]];
   const tacticDefault=()=>Object.fromEntries(tacticFields.map(([k])=>[k,'auto']));
   function normalizeTactics(input={}) {
@@ -126,7 +167,11 @@
       // passed through the mandatory downward attack gate.
       weights={smash:!g?.back&&h>2.04&&d>2.55?32:0,half:!g?.back&&h>2.02?19:0,drop:14,clear:rear?12:5,drive:h<2.24?3:0};
     } else if (down.includes(prev)) {
-      weights={block:6.1,lift:h<.82?5.2:2.8,drive:h>1.08?6.0:h>.84?2.5:.25,push:h>1.25?1.4:0};
+      const demand=context.demand||{pressure:0,pace:0,control:1};
+      // A hard low smash is normally lifted or returned under pressure;
+      // a soft/slow or well-read smash can still be split or counter-driven.
+      const stress=cl(demand.pressure,0,1),hard=demand.pace;
+      weights={block:6.1*(1-.80*stress)*(1-.38*hard),lift:(h<.82?5.2:2.8)*(1+3.1*stress+1.0*hard),drive:(h>1.08?6.0:h>.84?2.5:.25)*(1-.72*stress),push:(h>1.25?1.4:0)*(1-.78*stress)};
     } else if (h>1.52 && d<2.8) {
       weights={drive:3.5,push:3.0,net:1.65,lift:.30};
     } else if (h<1.02 || (d<1.95 && h<1.40)) {
@@ -181,6 +226,10 @@
       drive:[4.1,6.35],push:[3.3,5.45],kill:[1.6,4.25],net:[.55,1.65],lift:[5.25,6.38],block:[.90,2.45]};
     const [lo,hi]=bounds[kind];let d=lo+(hi-lo)*r();
     if(kind==='kill')d=cl(d+.48*depth(side,from),2.0,5.6);
+    // Deep rear-court smashes need a longer target corridor to cross the tape
+    // at full pace. Mid-court high contacts can still hit steep, short winners.
+    if(kind==='smash')d=cl(d+cl((depth(side,from)-3.4)*.42,0,1.15),3.15,6.30);
+    if(kind==='lift'&&down.includes(prev))d=Math.max(d,5.55+.65*(contact?.demand?.pace||0));
     if(kind==='lift'&&down.includes(prev)&&coach.defense==='deep')d=5.95+.40*r();
     const [a,b]=opponents.map(i=>pos[i]), seam=(a.y+b.y)*.5, body=r()<.5?a.y:b.y;
     const wide=[-2.60,2.60].sort((y,z)=>Math.min(Math.abs(z-a.y),Math.abs(z-b.y))-Math.min(Math.abs(y-a.y),Math.abs(y-b.y)))[0];
@@ -213,7 +262,7 @@
         const netY=from.y+(y-from.y)*(depth(side,from)+Math.min(d,depth(os,netMan)))/Math.max(.1,depth(side,from)+d);
         const avoid=split?Math.min(2.7,Math.abs(netY-netMan.y))*(defense&&coach.defense==='split'&&kind==='block'?1.65:defense&&coach.defense==='drive'?.95:.35):0;
         const diagonal=defense&&coach.defense==='split'&&kind==='block'?Math.min(4,Math.abs(y-from.y))*.25:0;
-        const score=.78*align+open*(aggressive?.46:control?.42:.72)+(aggressive?.70*bodyPressure+.45*seamPressure:.0)+(control?.95:.22)*straight+avoid+diagonal+r()*1.35;
+        const score=.78*align+open*(aggressive?.46:control?.42:.72)+(aggressive?(kind==='smash'?.95:.70)*bodyPressure+(kind==='smash'?.70:.45)*seamPressure:.0)+(control?.95:.22)*straight+avoid+diagonal+r()*(p?decisionSpread(p):1.35);
         if(score>best){best=score;lane=y;}
       }
     }
@@ -234,13 +283,25 @@
   }
   const heights={short:1.605,long:2.34,smash:1.71,half:1.74,drop:1.72,clear:3.75,
     drive:1.65,push:1.66,kill:1.635,net:1.68,lift:2.16,block:1.73};
-  const speeds={short:13,long:43,smash:108,half:70,drive:62,push:40,kill:70,drop:36,clear:75,net:17,lift:70,block:30};
+  const speeds={short:13,long:43,smash:MD_PHYS.smash,half:MD_PHYS.half,drive:MD_PHYS.drive,push:MD_PHYS.push,kill:MD_PHYS.kill,drop:36,clear:75,net:17,lift:MD_PHYS.lift,block:30};
+  // Solve the landing distance at a prescribed racket-exit speed, instead of
+  // letting a fixed net height silently turn a full smash into a half smash.
+  function fullSmash(from,h,ux,uy,d,speed,env){
+    let lo=Math.max(-1.30,env?.elevationMin??-1.30),hi=-.025,best=null,error=Infinity;
+    for(let j=0;j<13;j++){
+      const angle=(lo+hi)*.5,v=speed*Math.cos(angle),vz=speed*Math.sin(angle);
+      const b=airPredict(from,h,ux*v,uy*v,vz),e=dist(from,b.to)-d;
+      if(Math.abs(e)<error){best=b;error=Math.abs(e);}
+      if(e>0)hi=angle;else lo=angle;
+    }
+    return best;
+  }
   function shotSigma(p,kind,quality){
     const skill=tech(p,kind), serve=kind==='short'||kind==='long';
     // One precision budget: stability controls dispersion only; contact quality
     // already includes emergency posture, so do not multiply special.spread again.
     const precision=.60*p.attrs['击球稳定性']+.40*skill;
-    return (serve?.13:.19)*cl(1+(85-precision)*.026+(1-quality)*1.45,.50,2.55);
+    return (serve?.13:.19)*cl((1+(1-quality)*1.45)*Math.exp((85-precision)*.030)*pointPressure(p),.50,3.1);
   }
   function fly(r,kind,from,h,aim,p,quality,coach,fatigue,contact) {
     const skill=tech(p,kind),serve=kind==='short'||kind==='long';
@@ -252,11 +313,44 @@
     // The same error budget is projected into vertical aim. A full smash
     // requires more precise angular control than a flat drive or safe clear.
     const vertical=serve?.26:kind==='smash'?.46:down.includes(kind)?.37:['drive','push'].includes(kind)?.30:.38;
-    const zAim=heights[kind]+(kind==='lift'?.12*(1-quality):0)+norm(r)*sigma*vertical;
+    // A deliberate technical safety margin, not a second random error.
+    const safeMargin=['short','net','block','drive','push','drop'].includes(kind)?cl((85-skill)*.0015,-.025,.05):0;
+    const zAim=heights[kind]+safeMargin+(kind==='lift'?.12*(1-quality)+.46*(contact?.demand?.pressure||0):0)+norm(r)*sigma*vertical;
     // Power capacity and contact efficiency are distinct. Fatigue affects
     // mobility and power only, not a third direct penalty to accuracy.
     const power=.75*skill+.25*p.attrs['爆发力'];
-    const cap=speeds[kind]*(contact?.special?.power||1)*(kind==='smash'&&contact?.geometry?.jump?1.08:1)*cl(.99+(power-85)*.008-fatigue*.0015,.66,1.12);
+    const cap=speeds[kind]*(contact?.special?.power||1)*(kind==='smash'&&contact?.geometry?.jump?1.05:1)*cl(.99+(power-85)*.008-fatigue*.0015,.66,1.12);
+    if(kind==='smash'){
+      let speed=cap*cl(.80+.17*quality,.80,.97);
+      // Solve at the chosen launch speed. If the angle for the noisy landing
+      // would hit the net, a deeper attack is allowed only as an intended
+      // tactical aim before error, never as a reroll or a success guarantee.
+      const nominal=P.constrainAim(from,aim,P.strokeEnvelope(p,kind,from,aim,contact));
+      const idealD=dist(from,nominal),idealUx=(nominal.x-from.x)/idealD,idealUy=(nominal.y-from.y)/idealD;
+      const baseClear=netHeight(from.y+(nominal.y-from.y)*Math.abs((half-from.x)/(nominal.x-from.x)))+.105;
+      const maxD=Math.max(idealD,(depth(from.x<half?0:1,from)+6.24)/Math.max(.1,Math.abs(idealUx)));
+      const clears=(d,v)=>(crossAt(fullSmash(from,h,idealUx,idealUy,d,v,env))?.z??0)>=baseClear;
+      // When low or late, full power is physically incompatible with a legal
+      // downward trajectory. Reduce intended power, not the random error.
+      if(!clears(maxD,speed)){
+        let lo=36,hi=speed;
+        if(clears(maxD,lo)){for(let j=0;j<7;j++){const mid=(lo+hi)*.5;if(clears(maxD,mid))lo=mid;else hi=mid;}speed=lo;}
+        else speed=Math.min(speed,Math.max(36,speed*.75));
+      }
+      let targetD=d;
+      if(!clears(idealD,speed)){
+        let l=idealD,u=maxD;
+        for(let j=0;j<7;j++){const mid=(l+u)*.5;if(clears(mid,speed))u=mid;else l=mid;}
+        targetD+=u-idealD;
+      }
+      const b=fullSmash(from,h,ux,uy,targetD,speed,env);
+      const av=P.ballVelocity(b,0),angle=Math.atan2(av.z,Math.hypot(av.x,av.y));
+      // One vertical aim error drawn above, expressed as an angular deviation.
+      const adjusted=cl(angle+(zAim-heights[kind])*.045,env?.elevationMin??-1.30,-.025);
+      const result=airPredict(from,h,ux*speed*Math.cos(adjusted),uy*speed*Math.cos(adjusted),speed*Math.sin(adjusted));
+      if(env)result.strokeEnvelope={...env,actualAngle:Math.atan2(uy*env.sign*env.hand,ux*env.sign),actualElevation:adjusted};
+      return result;
+    }
     const flightClock=cl(P.AIR_LENGTH*Math.expm1(d/P.AIR_LENGTH)/cap,.12,2.35);
     const fast=down.includes(kind)||kind==='drive'||kind==='push';
     const fit=P.fitAir(d,h,netD,zAim,fast?flightClock:cl(d/9,.33,2.1),fast?flightClock:.12,3.3,fast,cap);
@@ -268,7 +362,11 @@
       const angle=cl(Math.atan2(vz,fit.vx),env.elevationMin,down.includes(kind)?-.025:upper);
       vz=fit.vx*Math.tan(angle);
     }
-    const v=Math.hypot(fit.vx,vz), scale=Math.min(1,cap/v);
+    const v=Math.hypot(fit.vx,vz);
+    // A stretched block cannot absorb all incident momentum. The residual
+    // rebound changes exit speed, not a second dispersion or miss roll.
+    const reboundFloor=kind==='block'&&contact?.demand?contact.demand.speed*(.26+.74*contact.demand.pressure):0;
+    const scale=cl(Math.max(v,reboundFloor)/Math.max(.001,v),0,cap/Math.max(.001,v));
     const b=airPredict(from,h,ux*fit.vx*scale,uy*fit.vx*scale,vz*scale);
     if(env)b.strokeEnvelope={...env,actualAngle:Math.atan2(uy*env.sign*env.hand,ux*env.sign),actualElevation:Math.atan2(vz,fit.vx)};
     return b;
@@ -328,11 +426,11 @@
     const serve=['short','long'].includes(kind);
     const prefixes=Object.fromEntries(ids.map(id=>[id,serve?serveRead(pos[id],mob[id],side,kind,history,seed):null]));
     const starts=ids.map(id=>{const p=prefixes[id];return motionStart(p?.end||pos[id],p?.vel||vel[id],mob[id],
-      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*.64,.065,.25)),side);});
+      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*(down.includes(kind)?1.03:.87),.065,.29)),side);});
     const mateStarts=Object.fromEntries(ids.map(id=>[id^1,motionStart(pos[id^1],vel[id^1],mob[id^1],Math.max(0,ready[id^1]-total),side)]));
     const stop=ball.T-.006;
     for(let t=Math.max(.075,cross.t+.004);t<stop;t+=.027) {
-      const q=ballAt(ball,t),d=depth(side,q);
+      const q=ballAt(ball,t),d=depth(side,q),incoming=P.ballVelocity(ball,t),incomingSpeed=Math.hypot(incoming.x,incoming.y,incoming.z);
       if(d<.07||d>half+rearRunoff+.40||Math.abs(q.y)>width+sideRunoff+.45||q.z<.105) continue;
       for(let j=0;j<ids.length;j++) {
         const id=ids[j],m=mob[id],s=starts[j],prefix=prefixes[id],offset=prefix?.read||0,top=Math.min(m.body.maxZ,m.maxZ+.14);
@@ -352,22 +450,26 @@
             grip=special?0:P.gripChangeDelay(lastStroke[id],geometry.back,kind,q.z>1.9,age),
             // Ground lunges may finish in motion; grip preparation overlaps the
             // visual reading interval rather than adding a second stop.
-            prep=exit?Math.max(0,grip-s.delay):Math.max(special?.pre??(geometry.jump?geometry.flightTime*.44:0),grip),
+            racketPrep=down.includes(kind)?cl((incomingSpeed-10)/20,0,1)*(.025+.035*cl((geometry.extension-.66)/.34,0,1)):0,
+            prep=exit?Math.max(0,grip-s.delay,racketPrep*.70,special?special.pre*.45-s.delay:0):Math.max(special?.pre??(geometry.jump?geometry.flightTime*.44:0),grip,racketPrep),
             shape=motionShape(travel,m,exit),eta=offset+s.delay+shape.total+prep,slack=t-eta;
           const cover=coverTarget(side,foot,q,teamPlan,kind,special,id);
           const miss=Math.max(0,-slack)+.035*travel+.05*Math.max(0,.40-q.z);
           if(!special&&(!attempt||miss<attempt.miss))attempt={id,foot,q,t,start:s,prefix,cover,miss,exit};
-          if(slack<0||exit&&(geometry.jump||special||t-offset-s.delay>shape.total*1.85+.001))return;
+          if(slack<0||exit&&(geometry.jump||t-offset-s.delay>shape.total*1.85+.001))return;
           // Re-evaluate the actual moving contact at the committed clock.
           if(exit){
             const path=motionPlan(prefix?.end||pos[id],foot,prefix?.vel||vel[id],m,s.delay,side,t-offset,exit,s);
-            const at=pathState(path,t-offset);geometry=P.contactGeometry(at.pos,q,side,m,at.vel,Math.max(0,slack),memory);
-            if(!geometry.feasible||geometry.jump)return;
+            const at=pathState(path,t-offset),g=P.contactGeometry(at.pos,q,side,m,at.vel,Math.max(0,slack),memory);
+            geometry=special?P.rescueGeometry(special.type,at.pos,q,side,m,g):g;
+            if(!geometry?.feasible||geometry.jump)return;
           }
           const armSide=(q.y-foot.y)*signOf(side)*m.hand;
           const receiveBonus=serve?(ps[id].attrs['接发球']-85)*.0025:0;
           const stretch=special?0:.09*cl((geometry.extension-.73)/.27,0,1);
-          const quality=cl(.69+.24*Math.min(1,slack/.22)+.085*(q.z-1.2)-stretch+receiveBonus+(armSide<-.20?-.045:0),.27,.98)*(special?.quality||1);
+          const demand=receiveDemand(incomingSpeed,q.z,slack,geometry,ps[id].attrs['防守能力']);
+          const pressure=down.includes(kind)?demand.pressure:0;
+          const quality=cl(.69+.24*Math.min(1,slack/.22)+.085*(q.z-1.2)-stretch+receiveBonus+(armSide<-.20?-.045:0)-.39*pressure,.27,.98)*(special?.quality||1);
           const mateStart=mateStarts[mate];
           const coverTime=mateStart.delay+motionShape(dist(mateStart.origin,cover),mob[mate]).total;
           const gap=Math.max(0,coverTime-t);
@@ -384,9 +486,20 @@
           // changing its actual precision or ignoring a better backhand reach.
           const seamPriority=middle&&!geometry.back?.055:0;
           const initiative=(frontChance?.18:rearChance?.20:0)+(frontChance&&combo?.front===id?.16:0);
-          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing-.16*gap-.14*Math.max(0,1.20-clear)+role+followBonus+seamPriority+(geometry.jump?.045:0)-(special?.type==='dive'?.18:0)-(exit?.035:0);
-          const candidate={id,t,q,foot,quality,value,slack,prep:exit?0:prep,start:s,geometry,special,cover,prefix,exit};
-          if(exit){if(!movingBest||value>movingBest.value)movingBest=candidate;}else if(!best||value>best.value)best=candidate;
+          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing-.16*gap-.14*Math.max(0,1.20-clear)+role+followBonus+seamPriority+(geometry.jump?.045:0)-(special?.type==='dive'?.10:0)-(exit?.012:0);
+          const candidate={id,t,q,foot,quality,value,slack,prep:exit?0:prep,start:s,geometry,special,cover,prefix,exit,demand:down.includes(kind)?demand:null,speed:incomingSpeed};
+          const slot=exit&&!special?movingBest:best;
+          if(slot&&value<=slot.value)return;
+          // The receiving root must remain reachable without crossing a partner
+          // who is already carrying momentum from the previous stroke. Only
+          // test candidates that could improve the current best score.
+          const path=receivingPath(pos[id],foot,vel[id],m,side,t,s,candidate.prep,exit,prefix),mateMob=mob[mate],mateDelay=Math.max(.075,ready[mate]-total);
+          const hold=motionPlan(pos[mate],mateStart.origin,vel[mate],mateMob,mateDelay,side);
+          if(pathClearance(path,hold,t,.70)<.70){
+            const alternatives=[cover,...[-1,1].flatMap(a=>[pt(mateStart.origin.x+a*1.5,mateStart.origin.y),pt(mateStart.origin.x,mateStart.origin.y+a*1.5)])];
+            if(!alternatives.some(to=>pathClearance(path,motionPlan(pos[mate],rootLimit(side,to),vel[mate],mateMob,mateDelay,side),t,.70)>=.70))return;
+          }
+          if(exit&&!special)movingBest=candidate;else best=candidate;
         }
         const roots=[rootAt(arm),rootAt(arm*.68)];
         // A close shuttle may require moving away from it, or lunging through
@@ -400,7 +513,7 @@
         }
         for(const foot of roots){
           const g=geometryAt(foot);consider(foot,g);
-          if(q.z<1.42&&dist(s.origin,foot)>.20&&offset+s.delay+motionShape(dist(s.origin,foot),m,.48).total<=t)consider(foot,geometryAt(foot,.48),null,.48);
+          if(q.z<1.50&&dist(s.origin,foot)>.32&&offset+s.delay+motionShape(dist(s.origin,foot),m,.60).total<=t)consider(foot,geometryAt(foot,.60),null,.60);
         }
         if(q.z>1.95&&raised.includes(kind)){
           const foot=rootAt(arm*.68),fore=rootLimit(side,pt(foot.x,foot.y-signOf(side)*m.hand*.32));
@@ -410,19 +523,21 @@
             consider(behind,geometryAt(behind));
           }
         }
-        if(!serve&&(!best||best.quality<.61)&&q.z<.85*m.body.scale&&t>=.31&&delta>1.05*m.body.scale&&ready[id]<=total+t-.31){
-          for(const reach of [1.34,1.19,1.06].map(v=>v*m.body.scale)){
+        if(!serve&&(!best||best.special||best.quality<.68)&&q.z<.91*m.body.scale&&t>=.26&&delta>.94*m.body.scale&&ready[id]<=total+t-.26){
+          for(const reach of [1.50,1.38,1.24,1.10].map(v=>v*m.body.scale)){
             const foot=rootAt(reach),g=geometryAt(foot);
             if(dist(foot,q)<.86*m.body.scale)continue;
             const rescue=P.rescueGeometry('dive',foot,q,side,m,g);if(!rescue)continue;
             const agility=ps[id].attrs['灵活性'],def=ps[id].attrs['防守能力'];
-            consider(foot,rescue,{type:'dive',pre:.26,post:.80,recovery:cl(.88-(agility-85)*.009,.62,1.15),quality:cl(.76+(def-85)*.004,.58,.84),power:.84,spread:1.35,load:1.25});
+            const special={type:'dive',pre:.20,post:.86,recovery:cl(.92-(agility-85)*.009,.64,1.18),quality:cl(.82+(def-85)*.003,.64,.88),power:.84,load:1.45};
+            consider(foot,rescue,special);
+            consider(foot,rescue,special,.55);
           }
         }
       }
       if(best&&!best.special&&t>best.t+(raised.includes(kind)?.48:.23))break;
     }
-    if(movingBest&&(!best||best.special))best=movingBest;
+    if(movingBest&&(!best||(best.special&&movingBest.value>=best.value-.025)||(!best.special&&best.quality<.71&&movingBest.value>best.value+.055)))best=movingBest;
     if(best&&!best.special){
       const {id,t,q,foot,geometry,start,prefix,exit}=best,m=mob[id],prep=best.prep;
       const path=receivingPath(pos[id],foot,vel[id],m,side,t,start,prep,exit,prefix);
@@ -506,7 +621,7 @@
     }
     return min;
   }
-  function coordinatePaths(plans,anchors,pos,vel,mob,side,hit,id,T,ready,total) {
+  function coordinatePaths(plans,anchors,pos,vel,mob,side,hit,id,T,ready,total,actualHit=true) {
     let adjustments=0,unresolved=0;
     for(const team of [0,1]) {
       const ids=pair(team), priority=hit&&teamOf(hit.id)===team?hit.id:teamOf(id)===team?id:ids[0];
@@ -521,13 +636,14 @@
       add(origin,.075);
       for(const dy of [-1,1,-2,2])add(pt(origin.x,origin.y+dy),.075);
       for(const dx of [-1.4,1.4])for(const dy of [-1.4,0,1.4])add(pt(origin.x+dx,origin.y+dy),.075);
+      for(const dx of [-2.2,0,2.2])for(const dy of [-2.2,0,2.2])add(pt(origin.x+dx,origin.y+dy),.0);
       let best=old,score=Math.min(pathClearance(fixed,old,T,-1),SAFE_GAP)*100-dist(pathState(old,T).pos,base);
       for(const candidate of candidates) {
         const gap=pathClearance(fixed,candidate,T,-1);
         const value=Math.min(gap,SAFE_GAP)*100-dist(pathState(candidate,T).pos,base);
         if(value>score){best=candidate;score=value;}
       }
-      if(pathClearance(fixed,best,T)<SAFE_GAP && (!hit||hit.id!==priority)) {
+      if(pathClearance(fixed,best,T)<SAFE_GAP && (!actualHit||!hit||hit.id!==priority)) {
         const hold=motionPlan(pos[priority],fixed.origin,vel[priority],mob[priority],Math.max(.075,ready[priority]-total),side(priority));
         for(const candidate of [best,...candidates]){
           const gap=pathClearance(hold,candidate,T,-1);
@@ -542,7 +658,9 @@
   }
   function initialPoint(x) {
     const r=rng(x.seed), server=x.server, right=x.right||[0,0], {hitter,receiver,court}=service(server,x.score,right);
-    const ps=x.players.flatMap(team=>team.members.map(member=>profileFor(team,member)));
+    const keyPoint=Math.max(...x.score)>=12&&(Math.abs(x.score[0]-x.score[1])<=3||Math.max(...x.score)>=14);
+    const balance=matchupBalance(x.players);
+    const ps=x.players.flatMap((team,i)=>team.members.map(member=>({...profileFor(team,member,balance.shifts[i]),keyPoint})));
     const coaches=x.players.map(t=>normalizeTactics(t.coach));
     let pos=positions(server,x.score,x.ends,right),vel=ps.map(()=>pt(0,0)),walk=[0,0,0,0];
     const strain=(x.memberLoad?.strain||ps.map((_,i)=>x.strain[teamOf(i)])).slice();
@@ -555,7 +673,7 @@
     let total=0,winner=null,reason='',events=[],lastContact=null,peak=[0,0],contact=null;
     const lastStroke=[null,null,null,null], ready=[0,0,0,0], teamPlans=[0,1].map(t=>({front:pair(t).sort((a,b)=>depth(side(a),pos[a])-depth(side(b),pos[b]))[0],intent:'neutral'}));
     for(let n=0;n<128;n++) {
-      const team=teamOf(id),opp=team^1,os=opp^x.ends,f=fatigue(),mob=ps.map((p,i)=>({...mobility(p,f[i]),mdRunoff:true}));
+      const team=teamOf(id),opp=team^1,os=opp^x.ends,f=fatigue(),mob=ps.map((p,i)=>mdMobility(p,f[i]));
       const rivals=pair(opp);
       const kind=stroke(r,ps[id],coaches[team],prev,h,depth(side(id),from),quality,n,{...contact,plan:teamPlans[team],side:side(id),opponents:rivals.map(i=>pos[i]),partnerReady:ready[id^1]<=total,id});
       const aim=target(r,kind,side(id),from,pos.map((p,i)=>({...p,hand:ps[i].handedness})),rivals,coaches[team],serverSign,pos[id^1],contact,ps[id],prev,n);
@@ -616,24 +734,37 @@
           motionPlan(pos[i],rootLimit(side(i),anchors[i]),vel[i],mob[i],Math.max(i===id?.10:cl(mob[i].react*.64,.065,.25),ready[i]-total),side(i));
         plan.walk=walk[i];return plan;
       });
-      const coordination=coordinatePaths(plans,anchors,pos,vel,mob,side,chase,id,duration,ready,total);
+      const coordination=coordinatePaths(plans,anchors,pos,vel,mob,side,chase,id,duration,ready,total,!!hit);
       plans.forEach((p,i)=>p.walk=walk[i]);
       const states=plans.map(plan=>pathState(plan,duration));
-      const ds=states.map(s=>s.travel), costs=ds.map((d,i)=>P.workload(baseKind(kind),d,id===i,n===1,duration)+(i===id?(contact?.special?.load||0)+(contact?.geometry?.jump?.38:0):0));
+      const ds=states.map(s=>s.travel), costs=ds.map((d,i)=>P.workload(baseKind(kind),d,id===i,n===1,duration)+(i===id?(contact?.special?.load||0)+(contact?.geometry?.jump?.48:0)+(contact?.exit?.32:0):0));
       costs.forEach((cost,i)=>{const w=cost*P.loadScale(ps[i]);strain[i]+=.145*w;carry[i]+=.012*w;walk[i]+=ds[i];});
       const acute=means(strain).map(v=>Math.min(100,v*2.8));peak=peak.map((a,i)=>Math.max(a,acute[i]));
       const end=states.map(s=>s.pos);
+      let missReach=null;
+      if(x.detail&&outcome==='winner'&&chase){
+        const i=chase.id,m=mob[i];let bestGap=Infinity;
+        for(let t=Math.max(0,duration-.27);t<duration-.015;t+=.015){
+          const q=ballAt(ball,t),state=pathState(plans[i],t);
+          if(q.z<.13||q.z>1.65)continue;
+          const g=P.contactGeometry(state.pos,q,os,m,state.vel,0);
+          // A physically out-of-reach shuttle near the player warrants a
+          // visible full-extension attempt, without creating a legal touch.
+          const gap=-g.margin;
+          if(gap>.035&&gap<.70&&gap<bestGap){bestGap=gap;missReach={id:i,t,q,foot:state.pos,kind:q.z<1.25?'lift':'drive'};}
+        }
+      }
       const geom=x.detail&&(contact?.geometry?{...contact.geometry}:P.contactGeometry(pos[id],{...from,z:h},side(id),mob[id],vel[id]));
       if(geom && geom.feasible) geom.impact=P.impactPose(geom,{...from,z:h},lastContact||{x:0,y:0,z:0},P.ballVelocity(ball,0),mob[id].body);
       // The compact branch omits paths only. It uses identical decisions and random draws.
-      const e={n:n+1,actor:team,hitter:id,receiver:hit?.id??null,attemptedReceiver:!hit?chase?.id??null:null,serveRead:chase?.prefix?.read??null,movingContact:!!hit?.exit,kind,duration,time:total,outcome,
+      const e={launchSpeed:Math.hypot(...Object.values(P.ballVelocity(ball,0))),incomingSpeed:contact?.speed??null,receivePressure:contact?.demand?.pressure??null,effort:!!(contact?.exit||contact?.special||contact?.geometry?.jump),n:n+1,actor:team,hitter:id,receiver:hit?.id??null,attemptedReceiver:!hit?chase?.id??null:null,serveRead:chase?.prefix?.read??null,movingContact:!!hit?.exit,kind,duration,time:total,outcome,
         terminal,forcedError:terminal==='forced_error',receiverError:false,distances:sums(ds),costs:means(costs),
         jump:!!contact?.geometry?.jump,jumpSmash:kind==='smash'&&!!contact?.geometry?.jump,specialRescue:contact?.special||null,
         fatigue:means(fatigue()),acuteFatigue:acute,memberDistance:ds,memberFatigue:fatigue(),formation:form,coordination,
         comboSetup:newCombo?{type:newCombo.type,first:newCombo.first,follow:newCombo.follow,lane:newCombo.lane}:null,
         comboFollow:completed?{type:completed.type,expected:completed.follow,reply:completed.reply,executed:id===completed.follow,attack:down.includes(kind)||['push','drive'].includes(kind)}:null};
       if(x.detail) Object.assign(e,{start:pos,end,plans,ball,aim,strokeQuality:quality,quality:hit?.quality??null,
-        contactGeometry:geom.feasible?geom:null,landing:outcome==='winner'||outcome==='out'?ball.to:null});
+        contactGeometry:geom.feasible?geom:null,missReach,landing:outcome==='winner'||outcome==='out'?ball.to:null});
       events.push(e);total+=duration;
       for(const t of [0,1]){
         const [a,b]=pair(t);const front=teamPlans[t].combo?.front??(depth(side(a),anchors[a])<depth(side(b),anchors[b])?a:b);
@@ -660,7 +791,7 @@
   }
   const comboLabel=e=>e.comboFollow?.executed&&e.comboFollow.attack?(e.comboFollow.type==='rear_press'?'下压续攻':'抢网续攻'):e.comboSetup?.type==='rear_press'?'前封后攻':e.comboSetup?.type==='take_net'?'抢网组织':'';
   const eventLabel=e=>e.specialRescue?.type==='dive'?'鱼跃 · '+labels[e.kind]:e.jumpSmash?'跳杀':labels[e.kind];
-  globalThis.SmashMD={point:initialPoint,service,positions,afterPoint,inCourt,legalServe,labels,forms,eventLabel,comboLabel,profileFor,tech,shotSigma,rootLimit,attackChance,tacticFields,tacticDefault,normalizeTactics,phaseWeight};
+  globalThis.SmashMD={point:initialPoint,service,positions,afterPoint,inCourt,legalServe,labels,forms,eventLabel,comboLabel,profileFor,matchupBalance,tech,shotSigma,decisionSpread,pointPressure,mdMobility,receiveDemand,MD_PHYS,rootLimit,attackChance,tacticFields,tacticDefault,normalizeTactics,phaseWeight};
 })(globalThis.SmashParts);
 
 /* Same constructor/next/finish entry points for users of the spatial engine.
@@ -668,7 +799,7 @@
 (function (MD,S) {
   class DoublesMatch {
     constructor(pairs,seed=2027,target=15) {
-      if(target!==15)throw RangeError('MD v1.9 uses the career 15-point scoring system');
+      if(target!==15)throw RangeError('MD v2.2 uses the career 15-point scoring system');
       if(pairs.length!==2||pairs.some(team=>team.members?.length!==2))throw TypeError('Provide two partnerships of two players');
       this.players=pairs.map(p=>({...p,attrs:p.attrs||p.attributes,raw:p.raw||p.attributes||p.attrs}));
       this.seed=seed>>>0;this.server=this.seed%2;this.ends=(this.seed>>>1)%2;this.target=target;

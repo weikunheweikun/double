@@ -85,7 +85,7 @@ class AttributeMatch(Match):
         super().__post_init__()
         if initial:
             for i,p in enumerate(self.profiles):
-                self.form[i]=clip(self.rng.gauss(0,3.6),-9,9)
+                self.form[i]=clip(self.rng.gauss(0,2.0),-5,5)
         if not self.carry:self.carry=self.fatigue.copy()
         if self.ends==-1:self.ends=self.rng.randrange(2)
         self._sync_fatigue()
@@ -117,12 +117,12 @@ class AttributeMatch(Match):
         key=self._critical(); server=self.server; ends_before=self.ends; base_f=self.fatigue.copy(); peak=base_f.copy()
         players=[]
         for i,p in enumerate(self.profiles):
-            self.short[i]=.88*self.short[i]+self.rng.gauss(0,.24*clip(1-(p['专注度']-85)*.023,.55,1.5))
+            self.short[i]=.88*self.short[i]+self.rng.gauss(0,.18)
             common=self.form[i]+self.day_form[i]+clip(self.short[i],-3,3)-self.injury[i]
-            if key:common+=(p['抗压能力']-85)*.48
+            # Key-point composure is applied once to shot precision by the shared MD kernel.
             # MD normalizes personal ratings once in JS; pass only the signed form adjustment.
             attrs=dict(p)
-            players.append({'name':str(i),'style':self.styles[i] if len(self.styles)==2 else style_for(p),'attrs':attrs,'raw':p,'formAdjustment':common*0.70,**(self.body_profiles[i] if len(self.body_profiles)==2 else {})})
+            players.append({'name':str(i),'style':self.styles[i] if len(self.styles)==2 else style_for(p),'attrs':attrs,'raw':p,'formAdjustment':common*0.65,**(self.body_profiles[i] if len(self.body_profiles)==2 else {})})
             plan=getattr(self,'coach_plans',{}).get(str(i))
             if plan:
                 from md_tactics import clean_plan

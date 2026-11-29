@@ -58,11 +58,11 @@ const BODY=Object.freeze({ankle:.045,hip:.87,torso:.49,headOffset:.205,headRadiu
 // not individually measured. Racket dimensions and court stay fixed.
 const bodyCache=new Map();
 function bodyFor(p={}){
- const h=Number(p.height_cm),known=Number.isFinite(h)&&h>=140&&h<=200, height=known?h:167,scale=height/167,hand=p.handedness==='left'?-1:1;
+ const h=Number(p.height_cm),known=Number.isFinite(h)&&h>=140&&h<=200, height=known?h:180,scale=height/167,hand=p.handedness==='left'?-1:1;
  const handKnown=['left','right'].includes(p.handedness),key=[height,known,hand,handKnown].join('|');if(bodyCache.has(key))return bodyCache.get(key);
  const b={};for(const [k,v] of Object.entries(BODY))b[k]=k==='racketCenter'?v:v*scale;
  const heightDelta=(BODY.hip+BODY.torso+BODY.upperArm+BODY.forearm)*(scale-1);
- const result=Object.freeze({...b,height_cm:height,heightKnown:known,hand,handKnown,scale,heightDelta,maxZ:2.68+heightDelta});if(bodyCache.size>=512)bodyCache.clear();bodyCache.set(key,result);return result;
+ const result=Object.freeze({...b,height_cm:height,heightKnown:known,hand,handKnown,scale,heightDelta,maxZ:2.81+heightDelta});if(bodyCache.size>=512)bodyCache.clear();bodyCache.set(key,result);return result;
 }
 // V14.9: shared stroke classification, used by search, contact, tactics and animation.
 // Around-head forehand is not a true backhand. Directional limits are conservative
@@ -79,9 +79,9 @@ function buildContactGeometry(root,q,side,m,vel=pt(0,0),strokeType=strokeClass(r
  const forward=side===0?1:-1,dx=q.x-root.x,dy=q.y-root.y,gap=Math.hypot(dx,dy),back=strokeType.toLowerCase().includes('back');
  const high=q.z>1.90,low=q.z<1.25, speed=Math.hypot(vel.x,vel.y),localLat=dy*forward*hand/scale,localFwd=dx*forward/scale,backTurn=cl(.36+.58*cl((-localLat-.12)/.85,0,1)+.28*cl((.35-localFwd)/.70,0,1),.36,1.20),yaw=(side===0?0:Math.PI)+hand*(strokeType==='overBack'?-1.02-.48*cl((-localLat-.20)/.85,0,1)-.24*cl((-localFwd+.12)/.65,0,1):strokeType==='aroundHead'?-.33:back?-backTurn:high?.12:0)+yawAdjust;
  const right={x:-Math.sin(yaw)*hand,y:Math.cos(yaw)*hand},ux=gap?dx/gap:0,uy=gap?dy/gap:0;
- const lean=cl((gap-.38*scale)*(back&&!high?.56:.47),0,(low?.36:.27)*scale),hipShift=lean*.23, crouch=low?cl((1.25-q.z)*.36,.04,.29):0;
+ const lean=cl((gap-.38*scale)*(back&&!high?.56:.47),0,(low?(m.mdAthlete?.43:.36):.27)*scale),hipShift=lean*.23, crouch=low?cl((1.25-q.z)*(m.mdAthlete?.42:.36),.04,m.mdAthlete?.36:.29):0;
  // Only modest elevation for ordinary overhead contact; higher contacts require a jump.
- const elevation=high?cl((q.z-2.34-deltaZ)*.82,0,.31):0;
+ const elevation=high?cl((q.z-2.34-deltaZ)*.82,0,m.mdAthlete?.44:.31):0;
  const jumpHeight=Math.max(0,elevation-.045),jump=jumpHeight>.035;
  const flightTime=jump?2*Math.sqrt(2*jumpHeight/9.81):0;
  const lowDemand=low?cl((1.25-q.z)/1.07,0,1):0;
