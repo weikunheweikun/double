@@ -23,8 +23,12 @@ def ensure(p,day):
         p['chemistry']=dict(values=dict.fromkeys(KEYS,float(initial)),base_focus=[],changes=[],last_update=day,history=[])
     return p['chemistry']
 
+def growth_multiplier(value):
+    """Accelerate early partnership learning; mature dimensions remain unchanged."""
+    return 1+1.7*clip((70-value)/15,0,1)
+
 def state(p):
-    c=p['chemistry'];return dict(values=dict(c['values']),overall=round(sum(c['values'].values())/4,2),focus=list(c['changes'][-1]['focus'] if c['changes'] else c['base_focus']),labels=LABELS,projects=PROJECTS,history=c['history'][-52:],pair_share=PAIR_SHARE)
+    c=p['chemistry'];return dict(values=dict(c['values']),overall=round(sum(c['values'].values())/4,2),focus=list(c['changes'][-1]['focus'] if c['changes'] else c['base_focus']),labels=LABELS,projects=PROJECTS,history=c['history'][-52:],pair_share=PAIR_SHARE,growth_multipliers={k:round(growth_multiplier(c['values'][k]),4) for k in KEYS},last_update=c['last_update'])
 
 def set_plan(p,day,focus):
     if not isinstance(focus,list) or len(focus)>2 or any(not isinstance(f,str) or f not in BY for f in focus) or len(set(focus))!=len(focus):raise ValueError('搭档训练请选择0至2项')
@@ -63,7 +67,7 @@ def advance(s,p,day,weights):
     for k in KEYS:
         v=before[k]; practice=(.014*PAIR_SHARE*available*dims[k]+.0025*min(matches,5))*aptitude*days/7
         # Diminishing return and a small maintenance loss; no automatic wins/CA bonus.
-        c['values'][k]=round(clip(v+(100-v)*practice-.018*(v/100)*(1-available)*days/7,0,100),4)
+        c['values'][k]=round(clip(v+(100-v)*practice*growth_multiplier(v)-.018*(v/100)*(1-available)*days/7,0,100),4)
     c['history'].append(dict(date=day,values=dict(c['values']),matches=matches,availability=round(available,3),focus=list(next((r['focus'] for r in reversed(c['changes']) if r['date']<day),c['base_focus']))))
     c['history']=c['history'][-260:];c['last_update']=day
     for row in c['changes']:

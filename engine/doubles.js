@@ -448,7 +448,7 @@
     const skill=tech(p,kind), serve=kind==='short'||kind==='long';
     // One precision budget: stability controls dispersion only; contact quality
     // already includes emergency posture, so do not multiply special.spread again.
-    const precision=.60*p.attrs['击球稳定性']+.40*skill;
+    const precision=.50*p.attrs['击球稳定性']+.50*skill;
     return (serve?.13:.19)*cl((1+(1-quality)*1.45)*Math.exp((85-precision)*.030)*pointPressure(p),.50,3.1);
   }
   function fly(r,kind,from,h,aim,p,quality,coach,fatigue,contact) {
@@ -643,7 +643,8 @@
           const focusedStress=cl(repeated*.060*resilience,0,.26)+sustainedWeakness;
           // At fast defensive contacts, specific racket control under pace matters
           // beyond all-round CA. Zero for all-rounders; no team or score bias.
-          const defendSpecialty=down.includes(kind)?cl((ps[id].ratingRaw['防守能力']-ps[id].personalRating)*.012,-.23,.16)*demand.pace:0;
+          const defOffset=ps[id].ratingRaw['防守能力']-ps[id].personalRating;
+          const defendSpecialty=down.includes(kind)?cl(defOffset*.016,-.23,.16)*demand.pace:(kind==='drive'||kind==='push')?cl(defOffset*.010,-.10,.10)*demand.pace:0;
           const quality=cl(.69+.24*Math.min(1,slack/.22)+.085*(q.z-1.2)-stretch+receiveBonus+personalRead+(armSide<-.20?-.045:0)-.39*pressure-focusedStress+defendSpecialty,.27,.98)*(special?.quality||1);
           const mateStart=mateStarts[mate];
           const coverTime=mateStart.delay+motionShape(dist(mateStart.origin,cover),mob[mate]).total;
