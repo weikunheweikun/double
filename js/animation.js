@@ -133,8 +133,9 @@ function impactCurve(e,dt,M,B,R,baseAim,baseWrist){
 function prepareWindows(r){for(let j=0;j<r.events.length;j++){let e=r.events[j],m=MOTION[e.kind]||MOTION.drive,s=SmashRescues.get(e),prev=r.events[j-1],prevOwn=r.events.slice(0,j).findLast(x=>x.hitter===e.hitter),next=r.events[j+1],pre=s?.pre??m.pre,post=s?.post??m.post;
  if(prev){const read=s?0:Math.min(prev.plans[e.hitter]?.readDelay??0,prev.duration*.68);pre=Math.min(pre,Math.max(.045,prev.duration-read));if(prevOwn&&!s)pre=Math.min(pre,(prev.duration+prevOwn.duration)*.48);}
  if(next){post=Math.min(post,(e.duration+next.duration)*.48);}
+ if(e.contactGeometry?.jump){const half=e.contactGeometry.flightTime*.5;pre=Math.max(pre,half+.09);post=Math.max(post,half+.10);}
  windows.set(e,{...m,pre,post});const k=impactMotion(e,prev);if(k)kinematics.set(e,k);}}
-const strokeMotion=e=>{const w=e&&windows.get(e);if(w)return w;const m=MOTION[e?.kind]||MOTION.drive,s=SmashRescues.get(e);return s?{...m,pre:s.pre,post:s.post}:m;};
+const strokeMotion=e=>{const w=e&&windows.get(e);if(w)return w;const m=MOTION[e?.kind]||MOTION.drive,s=SmashRescues.get(e);return s?{...m,pre:s.pre,post:s.post}:e?.contactGeometry?.jump?{...m,pre:Math.max(m.pre,e.contactGeometry.flightTime*.5+.09),post:Math.max(m.post,e.contactGeometry.flightTime*.5+.10)}:m;};
 return {action,MOTION,BACKHAND,strokeMotion,prepareWindows,impactCurve,impactMotion};
 })();
 
@@ -378,7 +379,7 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  // Only a genuine jump lifts the pelvis and both feet. Grounded overhead
  // reaches extend the hitting shoulder, with a planted split/scissor stance.
  const jumpH=hit?.contactGeometry?.jumpHeight??.18,halfFlight=Math.sqrt(2*jumpH/9.81),jumpU=dt/Math.max(.06,halfFlight),jumpLift=jump?Math.max(0,jumpH*(1-jumpU*jumpU)):0;
- let air=jump?cl(jumpLift/Math.max(.01,jumpH),0,1):0,load=jump&&dt<-.15?.085*Math.sin(Math.PI*cl((dt+M.pre)/Math.max(.03,M.pre-.15),0,1)):jump&&dt>.22?.075*Math.sin(Math.PI*cl((dt-.22)/Math.max(.03,M.post-.22),0,1)):0;
+ let air=jump?cl(jumpLift/Math.max(.01,jumpH),0,1):0,load=jump&&dt< -halfFlight?.13*Math.sin(Math.PI*cl((dt+M.pre)/Math.max(.03,M.pre-halfFlight),0,1)):jump&&dt>halfFlight?.14*Math.sin(Math.PI*cl((dt-halfFlight)/Math.max(.03,M.post-halfFlight),0,1)):0;
  let reachLift=over&&contact?cl((contact.z-2.36-deltaZ)*.85,0,.40)*env:0,grounded=jumpLift<.012&&reachLift<.055&&split<.25,lift=Math.max(jumpLift,reachLift*(jump?0:1),.035*split*(1-env)),crouch=(low?(geometry?.crouch??(.27*cl((1.60-(contact?.z??.4))/1.20,0,1)))*env:0)+(power?powerClip.drop*env*(jump?.55:1):0)+load+.035*(1-env)*(1-run)+.025*split+brakeClip.drop*braking*.65+clipDrop*run*(1-env)+splitClip.drop*split*.45+shotClip.drop*env*.22;
  const poseFree=(1-smooth(env/.95))*(1-specialEnv);
  crouch+=scale*(.10*lunge+.045*attack+.025*exit)*poseFree;
@@ -458,15 +459,15 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  // Distance-driven alternating foot placement. Shuffle / crossover / retreat
  // differ by step length, side orientation and stance width.
  let d=plan?Math.hypot(plan.to.x-plan.from.x,plan.to.y-plan.from.y):0,progress=plan?Math.hypot(p.x-plan.from.x,p.y-plan.from.y):0,dir=plan&&d>1e-5?pt((plan.to.x-plan.from.x)/d,(plan.to.y-plan.from.y)/d,0):pt(ux,uy,0),legs=[];
- for(let j of [-1,1]){let width=(.205+(low?.10*env:0))*scale,step=dir.x*front<-.55?.48:Math.abs(dir.y)>.70?(d>1.55?.53:.38):.53,anchor=stepAnchor(progress,d,j*(dir.y*front<0?-1:1),step),edge=e?Math.min(smooth(t/.075),smooth((e.duration-t)/.075)):1,off=cl(anchor.at-progress,-.55,.55)*edge,ankle=pt(p.x+hr.x*j*width+dir.x*off,p.y+hr.y*j*width+dir.y*off,.045+lift*.88+anchor.lift*(1-.65*env)*edge);if(restMotion){let stride=Math.sin(rest*13+i*1.8+j*Math.PI*.5)*.20*run;ankle=V.add(ankle,pt(ux*stride,uy*stride,Math.max(0,stride)*.25));}
- if(state&&t>=0){const speed=Math.hypot(state.vel.x,state.vel.y),amp=smooth(speed/.80),scheduled=scheduledFoot(plan,motionT,j),foot=scheduled||gaitFoot(plan,motionT,i,j,prevEvent?.plans[i],prevEvent?.duration,nextEvent?.plans[i],nextEvent?.duration,front,e.duration),base=pt(p.x+hr.x*j*(.205+.07*split),p.y+hr.y*j*(.205+.07*split),.045+lift*.88+.025*split*(1-env));const planted=pt(foot.x,foot.y,.045+lift*.88+foot.lift*(1-.35*env));ankle=scheduled?planted:blend(base,planted,amp*(1-.65*env));
+ for(let j of [-1,1]){let width=(.205+(low?.10*env:0))*scale,step=dir.x*front<-.55?.48:Math.abs(dir.y)>.70?(d>1.55?.53:.38):.53,anchor=stepAnchor(progress,d,j*(dir.y*front<0?-1:1),step),edge=e?Math.min(smooth(t/.075),smooth((e.duration-t)/.075)):1,off=cl(anchor.at-progress,-.55,.55)*edge,ankle=pt(p.x+hr.x*j*width+dir.x*off,p.y+hr.y*j*width+dir.y*off,.045+lift+anchor.lift*(1-.65*env)*edge);if(restMotion){let stride=Math.sin(rest*13+i*1.8+j*Math.PI*.5)*.20*run;ankle=V.add(ankle,pt(ux*stride,uy*stride,Math.max(0,stride)*.25));}
+ if(state&&t>=0){const speed=Math.hypot(state.vel.x,state.vel.y),amp=smooth(speed/.80),scheduled=scheduledFoot(plan,motionT,j),foot=scheduled||gaitFoot(plan,motionT,i,j,prevEvent?.plans[i],prevEvent?.duration,nextEvent?.plans[i],nextEvent?.duration,front,e.duration),base=pt(p.x+hr.x*j*(.205+.07*split),p.y+hr.y*j*(.205+.07*split),.045+lift+.025*split*(1-env));const planted=pt(foot.x,foot.y,.045+lift+foot.lift*(1-.35*env));ankle=scheduled?planted:blend(base,planted,amp*(1-.65*env));
  const crossWeight=smooth((Math.abs(moveSide)-.48)/.32)*smooth((speed-1.8)/1.1);if(!scheduled&&crossWeight>0){ankle=V.add(ankle,V.mul(hr,-j*.16*amp*crossWeight*Math.sin(Math.PI*cl(foot.lift/.13,0,1))));if(crossWeight>.6)mode='交叉步';}else if(moveForward<-.45&&speed>.7)mode='转身后撤';}
 
- if(jump&&contact&&air>0){const swap=smooth((dt+.10)/.27),stagger=(j===hand?-1:1)*mix(.24,-.26,swap)*air;ankle=V.add(ankle,V.mul(hf,stagger));ankle.z+=Math.max(0,(j===hand?1-swap:swap)-.5)*.11*air;}
+ if(jump&&contact&&air>0){const swap=smooth((dt+.10)/.27),stagger=(j===hand?-1:1)*mix(.24,-.26,swap)*air;ankle=V.add(ankle,V.mul(hf,stagger));ankle.z+=Math.max(0,(j===hand?1-swap:swap)-.5)*.22*air;}
  if(over&&grounded&&contact){let transfer=smooth((dt+M.pre)/Math.max(.01,M.pre+M.post)),stagger=(j===hand?-.23:.20)*(1-2*transfer)*env;ankle=V.add(ankle,V.mul(hf,stagger*(state?.40:1)));ankle.z=mix(ankle.z,.045,env*.65);if(env>.45)mode=dt<0?'侧身架拍':dt<.12?'蹬转击球':'重心回位';}
  // Low split-step flight followed by a planted landing; not a high jump.
  if(grounded&&env>.7){let support=hand*(over?(dt<0?1:-1):1);if(j===support)ankle.z=.045;}
- if(low&&contact&&j===hand){let lunge=V.unit(pt(contact.x-p.x,contact.y-p.y,0)),target=pt(p.x+lunge.x*.48+hr.x*.13*hand,p.y+lunge.y*.48+hr.y*.13*hand,.045+lift*.88),anchor=state&&scheduledFoot(plan,motionT,j);
+ if(low&&contact&&j===hand){let lunge=V.unit(pt(contact.x-p.x,contact.y-p.y,0)),target=pt(p.x+lunge.x*.48+hr.x*.13*hand,p.y+lunge.y*.48+hr.y*.13*hand,.045+lift),anchor=state&&scheduledFoot(plan,motionT,j);
   // The planned plant owns the support foot. A rescue may still reach, but not drag an already planted ankle.
   if(!anchor)ankle=blend(ankle,target,.80*smooth(env));else if(anchor.lift>.035)ankle=blend(ankle,target,.25*smooth(env)*smooth(anchor.lift/.12));
   mode=env>.55?'跨步救球':mode;}

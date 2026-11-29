@@ -1,4 +1,4 @@
-/* SMASH MD 2.2. A point is resolved from the four movement paths and one shuttle.
+/* SMASH MD 2.4. A point is resolved from the four movement paths and one shuttle.
    Team IDs 0/1 are used by the career. Court IDs are A1,A2,B1,B2 (0..3). */
 (function (P) {
   'use strict';
@@ -19,7 +19,7 @@
   function mdMobility(p,f){
     const m=mobility(p,f);
     return {...m,mdRunoff:true,mdAthlete:true,v:Math.min(7.1,m.v*MD_PHYS.speed),acc:m.acc*MD_PHYS.acceleration,
-      brakeScale:m.brakeScale*MD_PHYS.braking,maxZ:Math.min(m.body.maxZ,m.maxZ+.11)};
+      brakeScale:m.brakeScale*MD_PHYS.braking,jumpCeiling:cl(.54+(p.attrs['爆发力']-85)*.006-f*.0018,.38,.68),maxZ:2.94+m.body.heightDelta+cl((p.attrs['爆发力']-85)*.005-f*.0018,-.12,.09)};
   }
   // Incoming velocity at the racket, not the opponent's launch speed.
   // Fast returns are harder to cushion when late or stretched. This modifies
@@ -281,8 +281,8 @@
       .sort((a,b)=>dist(a,raw)-dist(b,raw));
     return alternate[0]||P.constrainAim(from,raw,envelope);
   }
-  const heights={short:1.605,long:2.34,smash:1.71,half:1.74,drop:1.72,clear:3.75,
-    drive:1.65,push:1.66,kill:1.635,net:1.68,lift:2.16,block:1.73};
+  const heights={short:1.605,long:2.34,smash:1.71,half:1.74,drop:1.72,clear:3.40,
+    drive:1.65,push:1.66,kill:1.635,net:1.68,lift:2.46,block:1.73};
   const speeds={short:13,long:43,smash:MD_PHYS.smash,half:MD_PHYS.half,drive:MD_PHYS.drive,push:MD_PHYS.push,kill:MD_PHYS.kill,drop:36,clear:75,net:17,lift:MD_PHYS.lift,block:30};
   // Solve the landing distance at a prescribed racket-exit speed, instead of
   // letting a fixed net height silently turn a full smash into a half smash.
@@ -315,7 +315,7 @@
     const vertical=serve?.26:kind==='smash'?.46:down.includes(kind)?.37:['drive','push'].includes(kind)?.30:.38;
     // A deliberate technical safety margin, not a second random error.
     const safeMargin=['short','net','block','drive','push','drop'].includes(kind)?cl((85-skill)*.0015,-.025,.05):0;
-    const zAim=heights[kind]+safeMargin+(kind==='lift'?.12*(1-quality)+.46*(contact?.demand?.pressure||0):0)+norm(r)*sigma*vertical;
+    const zAim=heights[kind]+safeMargin+(kind==='lift'?.10*(1-quality)+.32*(contact?.demand?.pressure||0):0)+norm(r)*sigma*vertical;
     // Power capacity and contact efficiency are distinct. Fatigue affects
     // mobility and power only, not a third direct penalty to accuracy.
     const power=.75*skill+.25*p.attrs['爆发力'];
@@ -353,12 +353,20 @@
     }
     const flightClock=cl(P.AIR_LENGTH*Math.expm1(d/P.AIR_LENGTH)/cap,.12,2.35);
     const fast=down.includes(kind)||kind==='drive'||kind==='push';
-    const fit=P.fitAir(d,h,netD,zAim,fast?flightClock:cl(d/9,.33,2.1),fast?flightClock:.12,3.3,fast,cap);
+    // Absolute apex limits in metres; a pressured defensive lift is deliberately higher.
+    const liftMode=kind==='lift'?P.liftMode(quality,h,contact):null;
+    const bounds={short:[1.90,1.25,72],long:[3.65,1.85,70],clear:[5.65,2.45,62],
+      lift:liftMode==='defensive'?[6.60,2.65,75]:liftMode==='attacking'?[4.25,1.95,57]:[5.25,2.35,66],
+      net:[2.25,1.35,82],block:[2.40,1.55,76],drop:[3.50,1.85,25],drive:[2.65,1.35,23],push:[2.55,1.40,23],half:[h,1.45,0],kill:[h,.95,0]};
+    const [peak,maxT,maxAngle]=bounds[kind],limit={peak:Math.max(h,peak),angle:maxAngle*Math.PI/180};
+    const minT=fast?Math.min(flightClock,maxT):.12;
+    let fit=P.fitAir(d,h,netD,zAim,fast?flightClock:cl(d/9,.33,2.1),minT,maxT,fast,cap);
+    if(!fast)fit=P.limitFit(fit,d,h,netD,minT,limit);
     // Labelled downward attacks must have a downward launch. A marginal one may hit the tape;
     // never silently turn the same attempt into an upward feed or reroll error.
     let vz=down.includes(kind)?Math.min(fit.vz,-.025*fit.vx):fit.vz;
     if(env){
-      const upper=P.envelope(baseKind(kind),h,kind==='lift'?P.liftMode(quality,h,contact):null).angle*(1-env.verticalLoss);
+      const upper=Math.min(limit.angle,P.envelope(baseKind(kind),h,liftMode).angle)*(1-env.verticalLoss);
       const angle=cl(Math.atan2(vz,fit.vx),env.elevationMin,down.includes(kind)?-.025:upper);
       vz=fit.vx*Math.tan(angle);
     }
@@ -426,23 +434,23 @@
     const serve=['short','long'].includes(kind);
     const prefixes=Object.fromEntries(ids.map(id=>[id,serve?serveRead(pos[id],mob[id],side,kind,history,seed):null]));
     const starts=ids.map(id=>{const p=prefixes[id];return motionStart(p?.end||pos[id],p?.vel||vel[id],mob[id],
-      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*(down.includes(kind)?1.03:.87),.065,.29)),side);});
+      Math.max(0,ready[id]-total-(p?.read||0),p?0:cl(mob[id].react*(down.includes(kind)?1.03:raised.includes(kind)?.62:.87),.065,.29)),side);});
     const mateStarts=Object.fromEntries(ids.map(id=>[id^1,motionStart(pos[id^1],vel[id^1],mob[id^1],Math.max(0,ready[id^1]-total),side)]));
     const stop=ball.T-.006;
     for(let t=Math.max(.075,cross.t+.004);t<stop;t+=.027) {
       const q=ballAt(ball,t),d=depth(side,q),incoming=P.ballVelocity(ball,t),incomingSpeed=Math.hypot(incoming.x,incoming.y,incoming.z);
       if(d<.07||d>half+rearRunoff+.40||Math.abs(q.y)>width+sideRunoff+.45||q.z<.105) continue;
       for(let j=0;j<ids.length;j++) {
-        const id=ids[j],m=mob[id],s=starts[j],prefix=prefixes[id],offset=prefix?.read||0,top=Math.min(m.body.maxZ,m.maxZ+.14);
+        const id=ids[j],m=mob[id],s=starts[j],prefix=prefixes[id],offset=prefix?.read||0,top=m.maxZ;
         if(q.z>top) continue;
         const delta=dist(q,s.origin), arm=cl(m.reach*(1-.34*Math.max(0,q.z-1.65))+.19,.39,1.12);
         const rootAt=reach=>{const ratio=Math.min(1,reach/Math.max(.001,delta));return rootLimit(side,pt(q.x+(s.origin.x-q.x)*ratio,q.y+(s.origin.y-q.y)*ratio));};
         const mate=id^1, memory=lastStroke[id]?{...lastStroke[id],age:total+t-lastStroke[id].time}:null;
-        const geometryAt=(foot,exit=0)=>{
+        const geometryAt=(foot,exit=0,jumpIntent=false)=>{
           const d=dist(s.origin,foot),shape=motionShape(d,m,exit),slack=Math.max(0,t-offset-s.delay-shape.total);
           const v=d>1e-5?Math.min(m.v,d/Math.max(.10,shape.total)*1.35)*cl(1-slack/.22,0,1):0;
           const approach=d>1e-5?pt((foot.x-s.origin.x)/d*v,(foot.y-s.origin.y)/d*v):pt(0,0);
-          return P.contactGeometry(foot,q,side,m,approach,slack,memory);
+          return P.contactGeometry(foot,q,side,jumpIntent?{...m,jumpIntent:true,jumpCeiling:cl(4.905*slack*slack,.25,m.jumpCeiling)}:m,approach,slack,memory);
         };
         function consider(foot,geometry,special=null,exit=0){
           if(!geometry?.feasible)return;
@@ -451,7 +459,7 @@
             // Ground lunges may finish in motion; grip preparation overlaps the
             // visual reading interval rather than adding a second stop.
             racketPrep=down.includes(kind)?cl((incomingSpeed-10)/20,0,1)*(.025+.035*cl((geometry.extension-.66)/.34,0,1)):0,
-            prep=exit?Math.max(0,grip-s.delay,racketPrep*.70,special?special.pre*.45-s.delay:0):Math.max(special?.pre??(geometry.jump?geometry.flightTime*.44:0),grip,racketPrep),
+            prep=exit?Math.max(0,grip-s.delay,racketPrep*.70,special?special.pre*.45-s.delay:0):Math.max(special?.pre??(geometry.jump?geometry.flightTime*.50:0),grip,racketPrep),
             shape=motionShape(travel,m,exit),eta=offset+s.delay+shape.total+prep,slack=t-eta;
           const cover=coverTarget(side,foot,q,teamPlan,kind,special,id);
           const miss=Math.max(0,-slack)+.035*travel+.05*Math.max(0,.40-q.z);
@@ -486,7 +494,7 @@
           // changing its actual precision or ignoring a better backhand reach.
           const seamPriority=middle&&!geometry.back?.055:0;
           const initiative=(frontChance?.18:rearChance?.20:0)+(frontChance&&combo?.front===id?.16:0);
-          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing-.16*gap-.14*Math.max(0,1.20-clear)+role+followBonus+seamPriority+(geometry.jump?.045:0)-(special?.type==='dive'?.10:0)-(exit?.012:0);
+          const value=quality+.22*Math.min(q.z,2.85)+overheadAdvantage+initiative-(isRaised?.51:.65)*t-.022*travel-crossing-.16*gap-.14*Math.max(0,1.20-clear)+role+followBonus+seamPriority+(geometry.jump?(isRaised&&rearChance&&geometry.jumpHeight>=.25?1.20:.025):0)-(special?.type==='dive'?.10:0)-(exit?.012:0);
           const candidate={id,t,q,foot,quality,value,slack,prep:exit?0:prep,start:s,geometry,special,cover,prefix,exit,demand:down.includes(kind)?demand:null,speed:incomingSpeed};
           const slot=exit&&!special?movingBest:best;
           if(slot&&value<=slot.value)return;
@@ -502,6 +510,7 @@
           if(exit&&!special)movingBest=candidate;else best=candidate;
         }
         const roots=[rootAt(arm),rootAt(arm*.68)];
+        if(raised.includes(kind)&&q.z>=2.08&&d>=2.55){roots.push(rootAt(arm*1.23),rootAt(arm*1.42)); if(delta<1.40)roots.push(rootLimit(side,s.origin));}
         // A close shuttle may require moving away from it, or lunging through
         // rather than running to a complete halt. Search both racket sides.
         if(q.z<1.85){
@@ -513,14 +522,18 @@
         }
         for(const foot of roots){
           const g=geometryAt(foot);consider(foot,g);
+          if(raised.includes(kind)&&q.z>=2.08&&d>=2.55&&incoming.z<4.0)consider(foot,geometryAt(foot,0,true));
           if(q.z<1.50&&dist(s.origin,foot)>.32&&offset+s.delay+motionShape(dist(s.origin,foot),m,.60).total<=t)consider(foot,geometryAt(foot,.60),null,.60);
         }
         if(q.z>1.95&&raised.includes(kind)){
           const foot=rootAt(arm*.68),fore=rootLimit(side,pt(foot.x,foot.y-signOf(side)*m.hand*.32));
           consider(fore,geometryAt(fore));
+          const jumpReady=q.z>=2.08&&d>=2.55&&incoming.z<3.0;
+          if(jumpReady)consider(fore,geometryAt(fore,0,true));
           for(const backStep of [.22,.48,.75]){
             const behind=rootLimit(side,pt(q.x-signOf(side)*backStep,q.y-signOf(side)*m.hand*.28));
             consider(behind,geometryAt(behind));
+            if(jumpReady)consider(behind,geometryAt(behind,0,true));
           }
         }
         if(!serve&&(!best||best.special||best.quality<.68)&&q.z<.91*m.body.scale&&t>=.26&&delta>.94*m.body.scale&&ready[id]<=total+t-.26){
@@ -535,7 +548,7 @@
           }
         }
       }
-      if(best&&!best.special&&t>best.t+(raised.includes(kind)?.48:.23))break;
+      if(best&&!best.special&&t>best.t+(raised.includes(kind)?.90:.23))break;
     }
     if(movingBest&&(!best||(best.special&&movingBest.value>=best.value-.025)||(!best.special&&best.quality<.71&&movingBest.value>best.value+.055)))best=movingBest;
     if(best&&!best.special){
@@ -799,7 +812,7 @@
 (function (MD,S) {
   class DoublesMatch {
     constructor(pairs,seed=2027,target=15) {
-      if(target!==15)throw RangeError('MD v2.2 uses the career 15-point scoring system');
+      if(target!==15)throw RangeError('MD v2.4 uses the career 15-point scoring system');
       if(pairs.length!==2||pairs.some(team=>team.members?.length!==2))throw TypeError('Provide two partnerships of two players');
       this.players=pairs.map(p=>({...p,attrs:p.attrs||p.attributes,raw:p.raw||p.attributes||p.attrs}));
       this.seed=seed>>>0;this.server=this.seed%2;this.ends=(this.seed>>>1)%2;this.target=target;

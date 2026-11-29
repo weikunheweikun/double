@@ -81,7 +81,8 @@ function buildContactGeometry(root,q,side,m,vel=pt(0,0),strokeType=strokeClass(r
  const right={x:-Math.sin(yaw)*hand,y:Math.cos(yaw)*hand},ux=gap?dx/gap:0,uy=gap?dy/gap:0;
  const lean=cl((gap-.38*scale)*(back&&!high?.56:.47),0,(low?(m.mdAthlete?.43:.36):.27)*scale),hipShift=lean*.23, crouch=low?cl((1.25-q.z)*(m.mdAthlete?.42:.36),.04,m.mdAthlete?.36:.29):0;
  // Only modest elevation for ordinary overhead contact; higher contacts require a jump.
- const elevation=high?cl((q.z-2.34-deltaZ)*.82,0,m.mdAthlete?.44:.31):0;
+ const forcedJump=m.mdAthlete&&m.jumpIntent&&high&&!back;
+ const elevation=forcedJump?.045+cl(q.z-2.48-deltaZ+.42,.25,m.jumpCeiling??.61):high?cl((q.z-2.34-deltaZ)*.82,0,m.mdAthlete?.44:.31):0;
  const jumpHeight=Math.max(0,elevation-.045),jump=jumpHeight>.035;
  const flightTime=jump?2*Math.sqrt(2*jumpHeight/9.81):0;
  const lowDemand=low?cl((1.25-q.z)/1.07,0,1):0;
@@ -92,7 +93,7 @@ function buildContactGeometry(root,q,side,m,vel=pt(0,0),strokeType=strokeClass(r
  const delta={x:q.x-shoulder.x,y:q.y-shoulder.y,z:q.z-shoulder.z},length=Math.hypot(delta.x,delta.y,delta.z),max=B.upperArm+B.forearm+B.racketCenter-.008;
  const forwardComponent=(delta.x*Math.cos(yaw)+delta.y*Math.sin(yaw))/Math.max(.10,length),crossBody=-(delta.x*right.x+delta.y*right.y)/Math.max(.10,length);
  const directionalLoss=cl(.075*Math.max(0,-forwardComponent-.25)+.055*Math.max(0,crossBody-.30)+(strokeType==='aroundHead'?.025:0),0,.105)*scale;
- const reachMax=max-directionalLoss,extension=length/reachMax,feasible=length<=reachMax+.002&&length>=.10&&q.z>=.10&&q.z<=(B.maxZ??2.68);
+ const reachMax=max-directionalLoss,extension=length/reachMax,feasible=length<=reachMax+.002&&length>=.10&&q.z>=.10&&q.z<=(m.mdAthlete?Math.max(B.maxZ??2.68,m.maxZ):B.maxZ??2.68);
  return {hand,hip,center,shoulder,yaw,back,strokeType,reachMax,directionalLoss,elevation,jump,jumpHeight,flightTime,extension,feasible,margin:reachMax-length,lowDemand,crouch,balance:cl(1-.35*speed/m.v-.30*cl((extension-.78)/.22,0,1),.25,1)};
 }
 // V16.6: pick a committed grip from the available turn and shoulder-relative
@@ -492,7 +493,7 @@ function makeBall(r,kind,from,h,target,p,f,quality,pressure,key,preview=false,re
  if(a.net)b.netCross={t:a.net.t,z:a.net.z,y:from.y+uy*netD};return b;
 }
 
-Object.assign(P,{strokeEnvelope,constrainAim,strokeConstraint,steepServeDemand,ARC_LIMITS,envelope,liftMode,mishitChance,flightBasis,ballAt,apexTime,crossAt,inBounds,makeBall,strokeSpread,directionalSpread,FLIGHT_DRAG,VERTICAL_DRAG,ballVelocity,rebound,airPredict,airIntegrate,inverseAir,fitAir,AIR_LENGTH});
+Object.assign(P,{strokeEnvelope,constrainAim,strokeConstraint,steepServeDemand,ARC_LIMITS,envelope,liftMode,mishitChance,flightBasis,ballAt,apexTime,crossAt,inBounds,makeBall,strokeSpread,directionalSpread,FLIGHT_DRAG,VERTICAL_DRAG,ballVelocity,rebound,airPredict,airIntegrate,inverseAir,fitAir,limitFit,AIR_LENGTH});
 })(globalThis.SmashParts ||= {});
 
 

@@ -13,7 +13,7 @@ const MDQuick=(()=>{
       history:[],right:[0,0],total:0,interval_done:false,strain:[0,0],carry:[0,0],chronic:[0,0],tacticalState:[],done:false};
     game.server=game.seed%2;game.ends=(game.seed>>>1)%2;
     rally=null;clock=0;tick=0;speed=1;paused=true;auto=false;skipMode=null;book=[];lastPaint='';spatialArena.setCamera('low');
-    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v2.3</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
+    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v2.4</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
       <section class="md-quick-body"><div class="md-quick-match"><div class="md-score" id="quickScore"></div>
       <div class="md-stage"><canvas id="spatialCourt" aria-label="男双四人球场"></canvas></div>
       <div class="md-quick-controls"><button class="primary" id="mdGo" onclick="MDQuick.toggle()">开始第一分</button><button id="mdReplay" onclick="MDQuick.replay()" disabled>回放本分</button>
