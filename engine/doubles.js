@@ -1,4 +1,4 @@
-/* SMASH MD 3.3. A point is resolved from the four movement paths and one shuttle.
+/* SMASH MD 3.4. A point is resolved from the four movement paths and one shuttle.
    Team IDs 0/1 are used by the career. Court IDs are A1,A2,B1,B2 (0..3). */
 (function (P) {
   'use strict';
@@ -122,10 +122,9 @@
   }
   // Personal CA summarizes the same weighted attributes as the career. Compress
   // baseline sensitivity while preserving independent specialty contrasts; no outcome odds.
-  const SPECIALTY_SCALE=.75;
-  // Monotone, diminishing returns at the elite end; unlike the previous
-  // quadratic this retains a strictly positive slope all the way to CA 99.
-  const overallRating=ca=>.230*(ca-85);
+  const SPECIALTY_SCALE=.66;
+  // Linear, monotone ability mapping with compressed baseline differences.
+  const overallRating=ca=>.32*(ca-85);
   const personalCA=raw=>P.ATTR.reduce((v,k,i)=>v+raw[k]*(i<7?.45/7:i<12?.35/5:.20/4),0);
   const formSkills=new Set(P.ATTR.slice(0,9).concat(['灵活性']));
   function memberRatings(team,member){
@@ -852,18 +851,17 @@
     }
     return {adjustments,unresolved};
   }
-  // Stable individual match-day variation. Higher challenge increases volatility,
-  // not mean ability. Neither the score nor a preselected winner enters this draw.
-  function matchForm(seed,id,difficulty=0){
-    const r=rng((seed^Math.imul(id+1,0x85ebca6b))>>>0);
-    const sd=1.45+cl((difficulty-5)*.36,0,5.5);
-    return cl(norm(r)*sd,-12,12);
+  // Stable, symmetric match form: a shared team component and smaller individual
+  // component. Underdogs no longer receive extra variance merely for being weaker.
+  function matchForm(seed,id){
+    const team=rng((seed^Math.imul(teamOf(id)+1,0x27d4eb2d))>>>0);
+    const individual=rng((seed^Math.imul(id+1,0x85ebca6b))>>>0);
+    return cl(norm(team)*.82+norm(individual)*.88,-4,4);
   }
   function initialPoint(x) {
     const r=rng(x.seed), server=x.server, right=x.right||[0,0], {hitter,receiver,court}=service(server,x.score,right);
     const keyPoint=Math.max(...x.score)>=12&&(Math.abs(x.score[0]-x.score[1])<=3||Math.max(...x.score)>=14);
-    const ratings=x.players.map(team=>team.members.map(member=>personalCA(memberRatings(team,member))));
-    const ps=x.players.flatMap((team,t)=>team.members.map((member,i)=>({...profileFor(team,member,matchForm(x.matchSeed??x.seed,t*2+i,(ratings[t^1][0]+ratings[t^1][1])/2-ratings[t][i])),keyPoint})));
+    const ps=x.players.flatMap((team,t)=>team.members.map((member,i)=>({...profileFor(team,member,matchForm(x.matchSeed??x.seed,t*2+i)),keyPoint})));
     for(const id of [0,2]){const pref=rolePreference(ps,id);ps[id].rolePreference=pref;ps[id^1].rolePreference=-pref;}
     const chemistry=x.players.map((team,i)=>coordinationProfile(team,ps.slice(i*2,i*2+2)));
     const coaches=x.players.map(t=>normalizeTactics(t.coach));
