@@ -52,7 +52,7 @@ def migrate_sequential(s):
     s['ui_sequential_frozen']=frozen;s['ui_sequential_v93']=True
 
 def init(s):
-    s['registrations']={};s['rules']['registration']='7.4 phased entry; association unchanged; reserve and byes';return s
+    s['registrations']={};s['rules']['registration']='3.7 rank-based AI entry; fatigue/injury adjustments; frozen rank admission';return s
 
 def state(s,e):
     return s['registrations'].setdefault(e['id'],{'phase':'open','intents':{},'withdrawn':{},'rank_snapshot':{},'entries':[],'reserves':[],'decisions':{},'history':[]})
@@ -84,24 +84,23 @@ def submit(s,eid,ids):
 def order_key(e,p,snap):
     r=snap[str(p['id'])]['rank'];race=snap[str(p['id'])]['race'];level=e['level']
     if level=='FINALS':return (-race,-snap[str(p['id'])].get('tour_count',0),-snap[str(p['id'])].get('second_half',0),snap[str(p['id'])].get('lot',p['id']))
-    return (r,p['id'])
+    return (r,snap[str(p['id'])].get('lot',p['id']),p['id'])
 
 # Rows: rank 1–10, 11–20, 21–35, 36–50, 51–75, 76+.
 ENTRY_BASE={
- '100':(.008,.025,.10,.48,.90,.96),
- '300':(.035,.13,.52,.88,.92,.82),
- '500':(.35,.70,.93,.91,.79,.58),
- '750':(.92,.92,.84,.68,.49,.32),
- '1000':(.98,.96,.88,.72,.53,.34)}
+ '100':(.005,.02,.08,.40,.80,.97),
+ '300':(.025,.10,.40,.78,.94,.90),
+ '500':(.35,.75,.95,.88,.58,.28),
+ '750':(.95,.94,.78,.42,.20,.08),
+ '1000':(.99,.97,.82,.48,.23,.10)}
 def ai_probability(s,e,p):
     level=e['level'];r=p['rank'];f=p['fitness'];age=p['age']
     if level in ('WC','FINALS'):return 1.0
-    if e.get('ruleset')=='bwf84' and p['id'] in s.get('committed84',[]) and level in ('1000','750') and f.get('injury_penalty',0)==0:return 1.0
-    band=next((i for i,k in enumerate((10,20,35,50,75)) if r<=k),5)
+    if f.get('injury_penalty',0)>=5:return 0.0
+    # Zero-point combinations have no meaningful rank even when tied.
+    band=5 if p.get('points',0)<=0 else next((i for i,k in enumerate((10,20,35,50,75)) if r<=k),5)
+    if e.get('ruleset')=='bwf84' and band<2 and p['id'] in s.get('committed84',[]) and level in ('1000','750') and f.get('injury_penalty',0)==0:return 1.0
     base=ENTRY_BASE[level][band]
-    # Avoid low-tier farming by still-elite players after a temporary ranking drop.
-    if level in ('100','300') and p['ability']>=90:base=min(base,.035 if level=='100' else .16)
-    elif level=='100' and p['ability']>=86:base=min(base,.15)
     fatigue=max(0,f.get('fatigue',0));recent=sum(1 for o in s['calendar'] if o['id']!=e['id'] and o['start']<e['start'] and 0<=(D(e['start'])-D(o['end'])).days<=24 and p['id'] in s['registrations'].get(o['id'],{}).get('entries',[]) and str(p['id']) not in s['registrations'].get(o['id'],{}).get('withdrawn',{}))
     recovery=math.exp(-.023*fatigue-.12*max(0,recent-1)*(1.35 if age>=32 else 1))
     # Prioritize major events and conserve energy for the next major tournament.
@@ -123,7 +122,7 @@ def close(s,e):
     if r['phase']!='open' or s['date']!=d['close']:raise ValueError('entry close date required')
     missing=[pid for pid in s['club']['roster'] if controlled(s,e,pid) and str(pid) not in r['intents']]
     if missing:raise ValueError('club entry confirmation required')
-    r['rank_snapshot']={str(p['id']):{'rank':p['rank'],'race':p['race_points'],'tour_count':sum(int(x.get('race_season',x['date'][:4]))==s['season_year'] and str(x.get('level','')).isdigit() for x in p['ranking_ledger']),'second_half':sum(x['points'] for x in p['ranking_ledger'] if int(x.get('race_season',x['date'][:4]))==s['season_year'] and x['date'][5:]>='07-01' and str(x.get('level','')).isdigit()),'lot':seed(s['world_seed'],'entry_tie84',e['id'],p['id'])} for p in s['players']}
+    r['rank_snapshot']={str(p['id']):{'rank':p['rank'] if p['points']>0 else len(s['players'])+1,'race':p['race_points'],'tour_count':sum(int(x.get('race_season',x['date'][:4]))==s['season_year'] and str(x.get('level','')).isdigit() for x in p['ranking_ledger']),'second_half':sum(x['points'] for x in p['ranking_ledger'] if int(x.get('race_season',x['date'][:4]))==s['season_year'] and x['date'][5:]>='07-01' and str(x.get('level','')).isdigit()),'lot':seed(s['world_seed'],'entry_tie84',e['id'],p['id'])} for p in s['players']}
     level=e['level'];n=len(s['players']);target={'100':75,'300':50,'500':32,'750':20,'1000':15,'WC':20,'FINALS':8}[level]
     pool=[]
     for p in s['players']:

@@ -1,5 +1,5 @@
 {
-  "version": "MD-3.6",
+  "version": "MD-3.7",
   "files": [
     {
       "path": "engine/attributes.py",

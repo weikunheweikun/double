@@ -29,7 +29,10 @@ def rankings(s,date=None):
                 if key!=last:rank=i;last=key
                 p['rank']=rank
         else:
-            for i,p in enumerate(sorted(s['players'],key=lambda p:(-p['points'],(p.get('bwf_rank',9999) if day==s['age_anchor_date'] else 9999),-p['ability'],p['id'])),1):p['rank']=i
+            for i,p in enumerate(sorted(s['players'],key=lambda p:(-p['points'],(p.get('bwf_rank',9999) if day==s['age_anchor_date'] else 9999),p['id'])),1):p['rank']=i
+        # All zero-point pairs are unranked, not seeded by CA or roster insertion order.
+        for p in s['players']:
+            if p['points']<=0:p['rank']=len(s['players'])+1
         s['ranking_date']=day
 
 def award(s,e,placements,played):

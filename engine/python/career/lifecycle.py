@@ -106,11 +106,8 @@ def athlete_snapshot(p,i):
 def season_transition(s,day):
     """Only called after all events are settled. Survivors keep their personal profiles."""
     from md_development import retirement as review, ensure, publish
-    from pair_database import fit, projection, scores, add_youth, key
-    from md_chemistry import KEYS
-    from ranking import restore_pair_credits
     ensure_individuals(s)
-    r=random.Random(seed(s['world_seed'],'individual-intake36',day));ended=[];free=[];retired=[];new=[];changes=[]
+    ended=[];free=[];retired=[]
     old_own=s.get('career_player_id');follow=[];survivor_injuries={}
     for p in list(s['players']):
         prob,end=review(s,p);p['retirement_review']={'year':s['season_year'],'members':p['member_retirement_review']}
@@ -121,26 +118,31 @@ def season_transition(s,day):
                 m['career_status']='退役';q['age']=age_at(q,day);m['age']=q['age'];entry=dict(athlete_id=m['athlete_id'],name=m['name'],country=m['country'],age=q['age'],CA=q['ability'],retired_date=day,pair_id=p['id'],probability=row['probability'],reason=row['reason'],member=m,profile=q)
                 s['retired_athletes'].append(entry);retired.append(entry);s['lifecycle_history'].append(dict(type='athlete_retirement',date=day,id=p['id'],name=m['name'],athlete_id=m['athlete_id'],age=q['age'],CA=q['ability']))
             else:
-                free.append((m,q,p['id']))
+                m['age']=q['age']=age_at(q,day);free.append((m,q,p['id']))
                 inj=s['v42']['injuries'].get(str(p['id']),{})
                 if inj.get('until','')>day and inj.get('member') in (i,None):survivor_injuries[m['athlete_id']]=copy.deepcopy(inj)
                 if p['id']==old_own:follow.append(m['athlete_id'])
         retire(s,p,day,prob,'个人退役导致原组合解散');p['dissolved_date']=day;p['archive_status']='dissolved';s['lifecycle_history'].pop() # replace pair-retirement event with personal events above
         for i,m in enumerate(p['members']):m['career_status']='退役' if p['member_retirement_review'][i]['retiring'] else '继续参赛'
         ended.append(p['id'])
-    # Existing survivors get first priority; no active intact partnership is disturbed.
-    edges=[]
-    for i,a in enumerate(free):
-        for j in range(i+1,len(free)):
-            f=fit(a[0],free[j][0]);
-            if f['eligible']:edges.append((f['score'],i,j))
-    used=set();groups=[]
-    for _,i,j in sorted(edges,reverse=True):
-        if i not in used and j not in used:groups.append([free[i],free[j]]);used.update((i,j))
-    used_names={m['name'] for p in s['players']+s['retired_players'] for m in p['members']};serial=0
+    if old_own in ended:
+        # Reserve all available survivors until the user's choice, including both-retired succession.
+        candidate_gen=youth_generator(s,day,'draft')
+        own=next((x for x in free if x[0]['athlete_id'] in follow),None)
+        candidates=[candidate_gen(own[0]['country'],own[0]) if own else candidate_gen() for _ in range(6)]
+        s['pending_partnership']=dict(day=day,free=free,follow=follow,candidates=candidates,injuries=survivor_injuries,ended=ended,retired=retired)
+        return ended,[],retired,[]
+    new,changes=complete_groups(s,day,free,survivor_injuries,[],[])
+    return ended,new,retired,changes
+
+
+def youth_generator(s,day,namespace,extra_names=()):
+    from pair_database import add_youth
+    r=random.Random(seed(s['world_seed'],'individual-intake37',day,namespace))
+    used_names={m['name'] for p in s['players']+s['retired_players'] for m in p['members']}|set(extra_names);serial=0
     def youth(country=None,partner=None):
         nonlocal serial
-        serial+=1;aid=f'career-y{day[:4]}-{serial}';country=country or r.choices(COUNTRIES,WEIGHTS)[0]
+        serial+=1;aid=f'career-y{day[:4]}-{namespace}-{serial}';country=country or r.choices(COUNTRIES,WEIGHTS)[0]
         if partner:
             pool={str(i):{'name':n} for i,n in enumerate(sorted(used_names))};k=add_youth({'new_athletes':[]},pool,partner,r);a=pool[k];a['athlete_id']=aid
         else:
@@ -148,8 +150,56 @@ def season_transition(s,day):
             a=dict(athlete_id=aid,name=name,country=country,age=r.randint(17,21),height_cm=r.randint(169,189),handedness=r.choice(['left','right','right','right']),attributes=attrs,ability=ability(attrs),potential_hidden=max(ability(attrs),r.uniform(*pr)),origin='youth',potential_tier=tier)
         if a['name'] in used_names:a['name']+=f'·{day[:4]}-{serial}'
         used_names.add(a['name']);return a,None,None
+    return youth
+
+
+def pending_view(s):
+    from pair_database import individual_style
+    d=s.get('pending_partnership')
+    if not d:return None
+    def public(x):
+        m=x[0];return dict(athlete_id=m['athlete_id'],name=m['name'],country=m['country'],age=m['age'],ability=m['ability'],potential_estimate=x[1]['potential_estimate'] if x[1] else [max(35,round(m['potential_hidden'])-3),min(99,round(m['potential_hidden'])+3)],style=individual_style(m),origin='survivor' if x[1] else 'youth',attributes=m['attributes'])
+    return dict(day=d['day'],fixed=d['follow'],candidates=[public(x) for x in d['free']+d['candidates']],retired=[x['name'] for x in d['retired'] if x['pair_id']==s.get('career_player_id')])
+
+
+def choice_group(s,ids):
+    d=s.get('pending_partnership')
+    if not d or s['date']!=d['day'] or s['registrations']:raise ValueError('当前不在新赛季选人阶段')
+    pool={x[0]['athlete_id']:x for x in d['free']+d['candidates']}
+    if not isinstance(ids,list) or len(ids)!=2 or any(not isinstance(i,str) or i not in pool for i in ids) or ids[0]==ids[1] or not set(d['follow'])<=set(ids):raise ValueError('请选择两名不同的候选球员，并保留未退役的生涯球员')
+    return [pool[i] for i in ids]
+
+
+def choice_projection(s,ids):
+    from pair_database import projection
+    a,b=choice_group(s,ids);return projection(a[0],b[0])
+
+
+def confirm_partnership(s,ids):
+    group=choice_group(s,ids);d=s['pending_partnership'];remaining=[x for x in d['free'] if x[0]['athlete_id'] not in ids]
+    new,changes=complete_groups(s,d['day'],remaining,d['injuries'],[group],ids)
+    del s['pending_partnership']
+    return d['ended'],new,d['retired'],changes
+
+
+def complete_groups(s,day,free,survivor_injuries,groups,follow):
+    from pair_database import fit, projection, scores
+    from md_development import ensure, publish
+    from md_chemistry import KEYS
+    from ranking import restore_pair_credits
+    youth=youth_generator(s,day,'auto',extra_names={x[0]['name'] for g in groups for x in g})
+    # Existing survivors get first priority, after player choice.
+    edges=[]
+    for i,a in enumerate(free):
+        for j in range(i+1,len(free)):
+            f=fit(a[0],free[j][0])
+            if f['eligible']:edges.append((f['score'],i,j))
+    used=set()
+    for _,i,j in sorted(edges,reverse=True):
+        if i not in used and j not in used:groups.append([free[i],free[j]]);used.update((i,j))
     for i,a in enumerate(free):
         if i not in used:groups.append([a,youth(a[0]['country'],a[0])])
+    new=[];changes=[]
     # Independent annual youth intake, with a soft population target and modest floor.
     n=max(2,min(12,105-len(s['players'])-len(groups)))
     for _ in range(n):
@@ -176,6 +226,6 @@ def season_transition(s,day):
             i,inj=max(injuries,key=lambda x:x[1]['until']);inj['member']=i if len(injuries)==1 else None;s['v42']['injuries'][str(pid)]=inj;p['fitness'].update(injury_penalty=inj.get('penalty',0),status='injured')
         p['chemistry']['values']=dict.fromkeys(KEYS,float(50 if group[0][0]['country']==group[1][0]['country'] else 45));publish(p,day)
         restore_pair_credits(s,p,day);s['players'].append(p);new.append(pid)
-        if follow and any(m['athlete_id'] in follow for m in p['members']):s['career_player_id']=pid;s['career_pair_ids'].append(pid)
+        if follow and set(follow)=={m['athlete_id'] for m in p['members']}:s['career_player_id']=pid;s['career_pair_ids'].append(pid)
     s.setdefault('partnership_history',[]).extend(dict(date=day,**c) for c in changes)
-    return ended,new,retired,changes
+    return new,changes

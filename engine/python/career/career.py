@@ -84,7 +84,18 @@ def rollover(s):
     c=s['club'];c['sponsorships']=[o for o in c['sponsorships'] if o['end']>=day];c['annual_sponsor_income']=sum(o['annual_cash'] for o in c['sponsorships']);c['annual_in_kind']=0
     for p in s['players']:
         p['season_stats']={'wins':0,'losses':0,'titles':0};p['race_points']=0
-    own=s.get('career_player_id');select(s,[own] if own in {p['id'] for p in s['players']} else []);news.season(s,retired,new_ids,individual_retirements,changes);tick(s);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]];return {'year':year+1,'retired':retired,'newcomers':new_ids,'individual_retirements':len(individual_retirements),'repaired':len(changes),'active':len(s['players'])}
+    own=s.get('career_player_id');select(s,[own] if own in {p['id'] for p in s['players']} else [])
+    if not s.get('pending_partnership'):
+        news.season(s,retired,new_ids,individual_retirements,changes);tick(s);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]]
+    return {'year':year+1,'retired':retired,'newcomers':new_ids,'individual_retirements':len(individual_retirements),'repaired':len(changes),'active':len(s['players']),'partnership_pending':bool(s.get('pending_partnership'))}
+
+
+def confirm_partnership(s,ids):
+    ended,new,retired,changes=life.confirm_partnership(s,ids)
+    select(s,[s['career_player_id']]);tick(s);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]]
+    news.season(s,ended,new,retired,changes)
+    return {'selected':s['career_player_id'],'newcomers':new}
+
 
 def tick(s):
     day=s['date']
@@ -98,6 +109,7 @@ def tick(s):
     rank.rankings(s);update_bests(s);news.weekly(s)
 
 def run(s,target,auto=False,fast_auto=False,stop_event=None,skip_plan=None):
+    if s.get('pending_partnership'):return {'pause':'partnership_selection','date':s['date']}
     D(target)
     if not s['date']<=target or D(target).year>2099:raise ValueError('invalid target (through 2099)')
     def tournament_done():
@@ -109,6 +121,7 @@ def run(s,target,auto=False,fast_auto=False,stop_event=None,skip_plan=None):
         if s['date'][:4] in s['v42']['year_closed']:
             if s['date']==target:return {'finished':True,'date':target}
             result=rollover(s)
+            if s.get('pending_partnership'):return {'pause':'partnership_selection','date':s['date'],**result}
             if not auto:return {'pause':'new_season','date':s['date'],**result}
             continue
         before={eid:r['phase'] for eid,r in s['registrations'].items()}

@@ -63,7 +63,7 @@ def publish(p,day,aggregate=True):
 def initialize(s):
     for p in s['players']+s.get('retired_players',[]):ensure(s,p)
     s['club']['target_roster']=1
-    s.setdefault('growth_history_md25',[]);s['rules']['training']='60% personal / 40% partnership weekly development';s['rules']['potential']='independent bounded potential; shared pair performance evidence';s['rules']['career_mode']='individual retirement; automatic partner succession at season boundary';s['rules']['finance']='inactive legacy accounting';s['md_development_version']=VERSION
+    s.setdefault('growth_history_md25',[]);s['rules']['training']='60% personal / 40% partnership weekly development';s['rules']['potential']='independent bounded potential; shared pair performance evidence';s['rules']['career_mode']='individual retirement; player chooses successor at season boundary';s['rules']['finance']='inactive legacy accounting';s['md_development_version']=VERSION
     from lifecycle import ensure_individuals
     ensure_individuals(s)
 
@@ -117,7 +117,12 @@ def retirement(s,p):
     for i,q in enumerate(p['md_development']):
         # Pair ranking/injury information is shared; age, CA and peak are individual.
         pseudo=dict(p,age=q['age'],ability=q['ability'],development=q['development'],career_stats=dict(p['career_stats'],peak_CA=q['peak_CA']))
-        prob,reason=old(pseudo,s);u=random.Random(seed(s['world_seed'],'md25_retire',s['season_year'],p['id'],i)).random()
+        prob,reason=old(pseudo,s)
+        if p['id']==s.get('career_player_id') and q['age']<42:
+            # Give each controlled partnership a first-season runway, then reduce annual hazard.
+            if p['career_stats'].get('seasons',0)<=1:prob=0.;reason='玩家首季保护（42岁上限除外）'
+            else:prob=round(prob*.35,6);reason='玩家退役风险保护（正常风险的35%）'
+        u=random.Random(seed(s['world_seed'],'md25_retire',s['season_year'],p['id'],i)).random()
         results.append(dict(member=i,name=q['name'],age=q['age'],probability=prob,draw=u,retiring=u<prob,reason=reason))
     p['member_retirement_review']=results
     return 1-(1-results[0]['probability'])*(1-results[1]['probability']),any(x['retiring'] for x in results)
