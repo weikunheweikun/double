@@ -57,3 +57,17 @@ def points_for(e,stage):
 def race_year(s,e):
     f=next((x for x in s['calendar'] if x['level']=='FINALS'),None)
     return s['season_year']+int(bool(e.get('ruleset')=='bwf84' and f and str(e['level']).isdigit() and e['end']>dayadd(f['start'],-14)))
+
+
+def restore_pair_credits(s,p,day):
+    """Exact same athlete IDs only; no transfer of points from other partners."""
+    ids=frozenset(m.get('athlete_id') for m in p.get('members',[]));cutoff=dayadd(day,-363)
+    if len(ids)!=2 or None in ids:return
+    ledger={};credits={}
+    for old in s.get('retired_players',[]):
+        if frozenset(m.get('athlete_id') for m in old.get('members',[]))!=ids:continue
+        for row in old.get('ranking_ledger',[]):
+            if cutoff<=row['date']<=day:ledger[(row.get('event_id'),row['date'])]=dict(row)
+        for row in old.get('opening_rank_credits',[]):
+            if day<row['expiry']:credits[(row['expiry'],row['points'])]=dict(row)
+    p['ranking_ledger']=list(ledger.values());p['opening_rank_credits']=list(credits.values());p['points']=sum(sorted([x['points'] for x in list(ledger.values())+list(credits.values())],reverse=True)[:10])

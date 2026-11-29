@@ -20,6 +20,7 @@ def ensure(p,day):
         # Existing pairs are assigned a neutral established baseline; new user/youth pairs start lower.
         # Existing careers are migrated at 70, without invented historical gains.
         initial=45 if p.get('origin') in ('user_created','fictional_youth') and p.get('debut_date')==day else 70
+        if initial==45 and p.get('members') and p.get('country') and '/' not in p['country'] and all(m.get('country',p['country'])==p['country'] for m in p['members']):initial=50
         p['chemistry']=dict(values=dict.fromkeys(KEYS,float(initial)),base_focus=[],changes=[],last_update=day,history=[])
     return p['chemistry']
 

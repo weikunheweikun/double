@@ -108,13 +108,15 @@ def weekly(s):
     if lines:send(s,'week:'+s['date'],'news',title,'\n'.join(lines),'SMASH 体育编辑部',headline,personal=personal)
     n.update(last_week=s['date'],match_cursor=len(s['matches']),rank=newrank,leader=leader['id'],last_wins=wins)
 
-def season(s,retired,newcomers):
+def season(s,ended,newcomers,retired,changes):
     p=own(s)
     if not p:return
-    if p['id'] in retired:
-        send(s,'retire:'+str(s['season_year']),'career','告别赛场 · 职业生涯落幕',f"{named(s,p['id'])} 因至少一名搭档退役，正式结束组合生涯。生涯最佳世界排名第 {p['career_stats']['best_rank']} 位，累计 {p['career_stats']['titles']} 座冠军。",'球员服务中心',subject_id=p['id'])
-        return
-    parts=[f"新赛季正式开启，本年度有 {len(newcomers)} 对青年组合进入巡回赛，{len(retired)} 对组合结束合作生涯。"]
-    if retired:parts.append('告别赛场：'+'、'.join(named(s,i) for i in retired[:3])+'。')
-    if newcomers:parts.append('新秀关注：'+'、'.join(named(s,i) for i in newcomers[:3])+'。')
+    own_change=next((x for x in changes if x['new_pair_id']==p['id']),None)
+    if own_change:
+        send(s,'partner:'+str(s['season_year']),'career','新搭档 · 生涯继续',f"{own_change['name']} 继续参赛，与 {own_change['partner']} 组成新搭档。新组合按独立的52周积分规则参赛。",'球员服务中心',subject_id=p['id'])
+        s.pop('news_v157',None);initialize(s)
+    elif p['id'] in ended:
+        send(s,'retire:'+str(s['season_year']),'career','个人退役 · 生涯结束','两名受控球员均已退役，原组合历史永久保留。','球员服务中心',subject_id=p['id'])
+    parts=[f"新赛季：{len(retired)} 名球员退役，{len(changes)} 名现役球员更换搭档，{len(newcomers)} 对组合成立。"]
+    if retired:parts.append('退役球员：'+'、'.join(x['name'] for x in retired[:5])+'。')
     send(s,'season:'+str(s['season_year']),'news','新赛季 · 巡回赛阵容更新','\n'.join(parts),'SMASH 体育编辑部')

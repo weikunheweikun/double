@@ -83,13 +83,13 @@ def potential_review(s,p,day,age,st):
     v['last_evaluation']=day
     # Delayed, noisy scout estimate, independent of the review stream.
     if v['scout_pending']:
-        scout=random.Random(seed(s['world_seed'],'growth_v53_scout',p.get('growth_seed_id',p['id']),day));center=round(g['potential_hidden']+scout.uniform(-2,2)); p['potential_estimate']=[int(clip(center-3,35,99)),int(clip(center+3,35,99))];p['potential_estimate_date']=day;v['scout_pending']=False
+        scout=random.Random(seed(s['world_seed'],'growth_v53_scout',p.get('athlete_random_seed',p.get('growth_seed_id',p['id'])),day));center=round(g['potential_hidden']+scout.uniform(-2,2)); p['potential_estimate']=[int(clip(center-3,35,99)),int(clip(center+3,35,99))];p['potential_estimate_date']=day;v['scout_pending']=False
     n,e,total,distinct=performance(s,p['id'],day); room=min(3-v['cumulative_gain'],99-g['potential_hidden'])
     eligible=(16<=age<25 and max(0,g['potential_hidden']-p['ability'])<=4 and min(n)>=5 and sum(n)>=12 and distinct>=6 and min(e)>=0 and total>=.05 and v['breakthrough_count']<2 and room>=.25 and (v['last_breakthrough'] is None or (D(day)-D(v['last_breakthrough'])).days>=364))
     row={'player_id':p['id'],'member':p.get('growth_seed_id'),'date':day,'eligible':eligible,'success':False,'counts':n,'residual':total}
     if eligible:
         q=clip((.20+.20*clip((total-.05)/.20,0,1))*clip((25-age)/4,0,1)*{'plateau':.8,'normal':1.,'fast':1.1,'breakthrough':1.2}[st['name']],0,.45)
-        prob=1-(1-q)**.25; r=random.Random(seed(s['world_seed'],'growth_v53_potential',p.get('growth_seed_id',p['id']),day));u=r.random()
+        prob=1-(1-q)**.25; r=random.Random(seed(s['world_seed'],'growth_v53_potential',p.get('athlete_random_seed',p.get('growth_seed_id',p['id'])),day));u=r.random()
         row.update(probability=prob,draw=u)
         if u<prob:
             delta=round(min(r.uniform(.75,1.5),room),4); v['cumulative_gain']=round(v['cumulative_gain']+delta,4);g['potential_hidden']=round(min(99,v['baseline']+v['cumulative_gain']),4);v['breakthrough_count']+=1;v['last_breakthrough']=day;v['scout_pending']=True;row.update(success=True,gain=delta)
@@ -103,7 +103,7 @@ def phase(s,p,day):
     if st and day<st['until']:
         g['v52_phase']=st
         return st
-    r=random.Random(seed(s['world_seed'],'growth_v52_phase',p.get('growth_seed_id',p['id']),day)); u=r.random()
+    r=random.Random(seed(s['world_seed'],'growth_v52_phase',p.get('athlete_random_seed',p.get('growth_seed_id',p['id'])),day)); u=r.random()
     if u<.10: label,lo,hi,weeks='breakthrough',1.25,1.50,r.randint(9,26)
     elif u<.30: label,lo,hi,weeks='fast',1.10,1.25,r.randint(9,17)
     elif u<.45: label,lo,hi,weeks='plateau',.40,.75,r.randint(9,26)
@@ -217,14 +217,14 @@ def growth_week(s,day):
         vals=[x for x in games if x is not None]; quality=sum(clip(1+x/100,.85,1.10) for x in vals)/len(vals) if vals else 1.
         injury=injury_factor(s,p,day)
         env=(load*quality,interp(n,((0,1.02),(35,1.08),(55,1),(75,.82),(100,.67))),load*quality)
-        r=random.Random(seed(s['world_seed'],'growth_v52_week',p.get('growth_seed_id',p['id']),day)); before=p['attributes'].copy(); positive={}; negative={}
+        r=random.Random(seed(s['world_seed'],'growth_v52_week',p.get('athlete_random_seed',p.get('growth_seed_id',p['id'])),day)); before=p['attributes'].copy(); positive={}; negative={}
         for j,keys in enumerate(GROUPS):
             annual,decl=rs[j]
             fraction=clip(annual*g['growth_factor']*env[j]*injury*st['factor'],0,.75)
             pos=gap*(-math.expm1(math.log1p(-fraction)/52))
             neg=-decl*g['decline_factor']*clip(1+(1-st['factor'])*.25,.85,1.2)/52
             for k in keys:
-                f=random.Random(seed(s['world_seed'],'growth_v51_trait',p.get('growth_seed_id',p['id']),k)).uniform(.85,1.15)
+                f=random.Random(seed(s['world_seed'],'growth_v51_trait',p.get('athlete_random_seed',p.get('growth_seed_id',p['id'])),k)).uniform(.85,1.15)
                 # Bounded multiplicative variation, never creates growth when gap or rate is zero.
                 positive[k]=pos*f*r.uniform(.92,1.08)
                 negative[k]=neg*f*r.uniform(.96,1.04)

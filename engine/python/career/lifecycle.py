@@ -86,3 +86,96 @@ def intake(s,day,n):
         p['rank']=len(s['players'])+1;p['age']=age_at(p,day);fitness_init(p,s['world_seed']);s['players'].append(p)
         s['lifecycle_history'].append({'type':'debut','date':day,'id':pid,'name':p['name'],'country':p['country'],'age':p['age'],'CA':p['ability'],'potential_tier':tier})
     s['next_player_id']+=n;return batch
+
+# v3.6: personal retirement, immutable pair archives and season-boundary succession.
+def ensure_individuals(s):
+    s.setdefault('retired_athletes',[]);s.setdefault('career_pair_ids',[s['career_player_id']] if s.get('career_player_id') is not None else [])
+    for p in s['players']+s.get('retired_players',[]):
+        for i,(m,q) in enumerate(zip(p.get('members',[]),p.get('md_development',[]))):
+            aid=m.get('athlete_id') or q.get('athlete_id') or f'legacy-{p["id"]}-{i+1}'
+            m['athlete_id']=q['athlete_id']=aid
+            m.setdefault('country',p['country'].split('/')[0]);q.setdefault('athlete_seed_id',aid);q.setdefault('athlete_random_seed',q.get('growth_seed_id',aid))
+    s['next_player_id']=max(s.get('next_player_id',1),1+max((p['id'] for p in s['players']+s.get('retired_players',[])),default=0))
+
+
+def athlete_snapshot(p,i):
+    m=copy.deepcopy(p['members'][i]);q=copy.deepcopy(p['md_development'][i]);m.update(age=q['age'],attributes=copy.deepcopy(q['attributes']),ability=q['ability'],potential_hidden=q['development']['potential_hidden'],career_status='现役')
+    return m,q
+
+
+def season_transition(s,day):
+    """Only called after all events are settled. Survivors keep their personal profiles."""
+    from md_development import retirement as review, ensure, publish
+    from pair_database import fit, projection, scores, add_youth, key
+    from md_chemistry import KEYS
+    from ranking import restore_pair_credits
+    ensure_individuals(s)
+    r=random.Random(seed(s['world_seed'],'individual-intake36',day));ended=[];free=[];retired=[];new=[];changes=[]
+    old_own=s.get('career_player_id');follow=[];survivor_injuries={}
+    for p in list(s['players']):
+        prob,end=review(s,p);p['retirement_review']={'year':s['season_year'],'members':p['member_retirement_review']}
+        if not end:continue
+        for i,row in enumerate(p['member_retirement_review']):
+            m,q=athlete_snapshot(p,i)
+            if row['retiring']:
+                m['career_status']='退役';q['age']=age_at(q,day);m['age']=q['age'];entry=dict(athlete_id=m['athlete_id'],name=m['name'],country=m['country'],age=q['age'],CA=q['ability'],retired_date=day,pair_id=p['id'],probability=row['probability'],reason=row['reason'],member=m,profile=q)
+                s['retired_athletes'].append(entry);retired.append(entry);s['lifecycle_history'].append(dict(type='athlete_retirement',date=day,id=p['id'],name=m['name'],athlete_id=m['athlete_id'],age=q['age'],CA=q['ability']))
+            else:
+                free.append((m,q,p['id']))
+                inj=s['v42']['injuries'].get(str(p['id']),{})
+                if inj.get('until','')>day and inj.get('member') in (i,None):survivor_injuries[m['athlete_id']]=copy.deepcopy(inj)
+                if p['id']==old_own:follow.append(m['athlete_id'])
+        retire(s,p,day,prob,'个人退役导致原组合解散');p['dissolved_date']=day;p['archive_status']='dissolved';s['lifecycle_history'].pop() # replace pair-retirement event with personal events above
+        for i,m in enumerate(p['members']):m['career_status']='退役' if p['member_retirement_review'][i]['retiring'] else '继续参赛'
+        ended.append(p['id'])
+    # Existing survivors get first priority; no active intact partnership is disturbed.
+    edges=[]
+    for i,a in enumerate(free):
+        for j in range(i+1,len(free)):
+            f=fit(a[0],free[j][0]);
+            if f['eligible']:edges.append((f['score'],i,j))
+    used=set();groups=[]
+    for _,i,j in sorted(edges,reverse=True):
+        if i not in used and j not in used:groups.append([free[i],free[j]]);used.update((i,j))
+    used_names={m['name'] for p in s['players']+s['retired_players'] for m in p['members']};serial=0
+    def youth(country=None,partner=None):
+        nonlocal serial
+        serial+=1;aid=f'career-y{day[:4]}-{serial}';country=country or r.choices(COUNTRIES,WEIGHTS)[0]
+        if partner:
+            pool={str(i):{'name':n} for i,n in enumerate(sorted(used_names))};k=add_youth({'new_athletes':[]},pool,partner,r);a=pool[k];a['athlete_id']=aid
+        else:
+            tier=r.choices(['regular','prospect','elite','exceptional'],[48,36,14,2])[0];cr,pr={'regular':((64,73),(77,85)),'prospect':((71,79),(85,92)),'elite':((77,85),(92,96)),'exceptional':((83,89),(96,99))}[tier];ca=r.uniform(*cr);attrs,_=synthetic_profile((s['world_seed'],aid),ca);name=member_names(country,aid,used_names)[0]
+            a=dict(athlete_id=aid,name=name,country=country,age=r.randint(17,21),height_cm=r.randint(169,189),handedness=r.choice(['left','right','right','right']),attributes=attrs,ability=ability(attrs),potential_hidden=max(ability(attrs),r.uniform(*pr)),origin='youth',potential_tier=tier)
+        if a['name'] in used_names:a['name']+=f'·{day[:4]}-{serial}'
+        used_names.add(a['name']);return a,None,None
+    for i,a in enumerate(free):
+        if i not in used:groups.append([a,youth(a[0]['country'],a[0])])
+    # Independent annual youth intake, with a soft population target and modest floor.
+    n=max(2,min(12,105-len(s['players'])-len(groups)))
+    for _ in range(n):
+        a=youth();b=youth(a[0]['country']);groups.append([a,b])
+    entries=[]
+    for group in groups:
+        group.sort(key=lambda x:scores(x[0])['网前组织']-scores(x[0])['后场进攻'],reverse=True)
+        a,b=[x[0] for x in group];pr=projection(a,b);members=[]
+        for i,m in enumerate((a,b)):
+            m=copy.deepcopy(m);m.update(role=('前场组织','后场突击')[i],initial_potential=m['potential_hidden'],delta={k:round(m['attributes'][k]-pr['attributes'][k],4) for k in pr['attributes']});members.append(m)
+        name=' / '.join(m['name'] for m in members);country='/'.join(sorted({a['country'],b['country']}));age=round((a['age']+b['age'])/2)
+        entries.append(dict(name=name,zh=name,country=country,age=age,members=members,attributes=pr['attributes'],ability=pr['ability'],potential_hidden=pr['potential_hidden'],profile_style=pr['style'],gender='male',discipline='MD',real=False,bwf_points=0))
+    batch=base_create(seed(s['world_seed'],'individual-batch36',day),int(day[:4]),count=len(entries),roster_input=entries)['players'] if entries else []
+    for p,group,e in zip(batch,groups,entries):
+        pid=s['next_player_id'];s['next_player_id']+=1;age=e['age'];birth=f'{int(day[:4])-age}-01-01';p.update(id=pid,career_birthdate=birth,birthdate_source='游戏球员资料',debut_date=day,debut_CA=p['ability'],origin='recombined' if any(x[1] for x in group) else 'fictional_youth',employer=None,npc_contract=None,contract=None,opening_rank_credits=[],career_stats={'wins':0,'losses':0,'titles':0,'seasons':0,'best_rank':None,'peak_CA':p['ability']},retirement_review=None,rank=len(s['players'])+1,points=0)
+        fitness_init(p,s['world_seed']);ensure(dict(s,date=day),p)
+        for i,(m,q,prior) in enumerate(group):
+            if q is not None:p['md_development'][i]=q
+            q=p['md_development'][i];aid=m['athlete_id'];q.update(id=pid,athlete_id=aid,athlete_seed_id=aid,growth_seed_id=f'{aid}:{i}');p['members'][i]['athlete_id']=aid
+            if prior is None:s['lifecycle_history'].append(dict(type='athlete_debut',date=day,id=pid,name=m['name'],athlete_id=aid,age=q['age'],CA=q['ability']))
+            else:changes.append(dict(athlete_id=aid,name=m['name'],old_pair_id=prior,new_pair_id=pid,partner=group[1-i][0]['name']))
+        injuries=[(i,survivor_injuries[m['athlete_id']]) for i,(m,_,_) in enumerate(group) if m['athlete_id'] in survivor_injuries]
+        if injuries:
+            i,inj=max(injuries,key=lambda x:x[1]['until']);inj['member']=i if len(injuries)==1 else None;s['v42']['injuries'][str(pid)]=inj;p['fitness'].update(injury_penalty=inj.get('penalty',0),status='injured')
+        p['chemistry']['values']=dict.fromkeys(KEYS,float(50 if group[0][0]['country']==group[1][0]['country'] else 45));publish(p,day)
+        restore_pair_credits(s,p,day);s['players'].append(p);new.append(pid)
+        if follow and any(m['athlete_id'] in follow for m in p['members']):s['career_player_id']=pid;s['career_pair_ids'].append(pid)
+    s.setdefault('partnership_history',[]).extend(dict(date=day,**c) for c in changes)
+    return ended,new,retired,changes

@@ -1,5 +1,5 @@
 {
-  "version": "MD-3.4",
+  "version": "MD-3.6",
   "files": [
     {
       "path": "engine/attributes.py",
@@ -136,6 +136,10 @@
     {
       "path": "engine/md_chemistry.py",
       "url": "engine/python/career/md_chemistry.py"
+    },
+    {
+      "path": "engine/pair_database.py",
+      "url": "engine/python/core/pair_database.py"
     }
   ]
 }

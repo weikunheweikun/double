@@ -63,7 +63,9 @@ def publish(p,day,aggregate=True):
 def initialize(s):
     for p in s['players']+s.get('retired_players',[]):ensure(s,p)
     s['club']['target_roster']=1
-    s.setdefault('growth_history_md25',[]);s['rules']['training']='60% personal / 40% partnership weekly development';s['rules']['potential']='independent bounded potential; shared pair performance evidence';s['rules']['career_mode']='fixed pair; ends when either member retires';s['rules']['finance']='inactive legacy accounting';s['md_development_version']=VERSION
+    s.setdefault('growth_history_md25',[]);s['rules']['training']='60% personal / 40% partnership weekly development';s['rules']['potential']='independent bounded potential; shared pair performance evidence';s['rules']['career_mode']='individual retirement; automatic partner succession at season boundary';s['rules']['finance']='inactive legacy accounting';s['md_development_version']=VERSION
+    from lifecycle import ensure_individuals
+    ensure_individuals(s)
 
 def daily_ages(s,p):
     from lifecycle import age_at

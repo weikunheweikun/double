@@ -70,12 +70,7 @@ def close(s):
 
 def rollover(s):
     year=s['season_year'];close(s);day=f'{year+1}-01-01';retired=[];previous=s['club']['roster'].copy()
-    # Review using end-of-season age and completed season information. Effective January 1.
-    from random import Random
-    from season import seed
-    for p in s['players'].copy():
-        prob,end=md_retirement(s,p);p['retirement_review']={'year':year,'probability':prob,'members':p['member_retirement_review']}
-        if end:life.retire(s,p,day,prob,'搭档退役，组合解散');retired.append(p['id'])
+    retired,new_ids,individual_retirements,changes=life.season_transition(s,day)
     s['season_year']=year+1;s['date']=day;s['v42']['events']={};s['registrations']={}
     template=s['calendar_template'];calendar_new=[]
     for e in template:
@@ -84,14 +79,12 @@ def rollover(s):
         row.update(status='scheduled',entries=None);calendar_new.append(row)
     s['calendar']=calendar_new
     cal80.install(s)
-    # Maintain annual youth flow without ejecting active players; soft target, not hard cap.
-    n=max(5,min(12,105-len(s['players'])))
-    newcomers=life.intake(s,day,n);md_init(s)
+    md_init(s)
     # Remove expired sponsor commitments; past receipts remain in transactions.
     c=s['club'];c['sponsorships']=[o for o in c['sponsorships'] if o['end']>=day];c['annual_sponsor_income']=sum(o['annual_cash'] for o in c['sponsorships']);c['annual_in_kind']=0
     for p in s['players']:
         p['season_stats']={'wins':0,'losses':0,'titles':0};p['race_points']=0
-    select(s,[i for i in previous if i not in retired]);news.season(s,retired,[p['id'] for p in newcomers]);tick(s);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]];return {'year':year+1,'retired':retired,'newcomers':[p['id'] for p in newcomers],'active':len(s['players'])}
+    own=s.get('career_player_id');select(s,[own] if own in {p['id'] for p in s['players']} else []);news.season(s,retired,new_ids,individual_retirements,changes);tick(s);s['committed84']=[p['id'] for p in sorted(s['players'],key=lambda p:p['rank'])[:15]];return {'year':year+1,'retired':retired,'newcomers':new_ids,'individual_retirements':len(individual_retirements),'repaired':len(changes),'active':len(s['players'])}
 
 def tick(s):
     day=s['date']
