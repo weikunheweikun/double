@@ -524,7 +524,7 @@ function carriedState(tr,i,k){
  cache.set(k,v);return v;
 }
 function nearestOwn(tr,i,T){const a=tr.own[i];let lo=0,hi=a.length;while(lo<hi){const mid=(lo+hi)>>1;if(a[mid]<T)lo=mid+1;else hi=mid;}return Math.min(Math.abs(T-(a[lo]??Infinity)),Math.abs(T-(a[lo-1]??-Infinity)));}
-function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
+function poseUncorrected(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
  const mem=e&&memoryTracks.get(e);if(!mem||restMotion||!Number.isFinite(t)||t<0)return rawPose(i,p,e,t,ends,nextEvent,restMotion,prevEvent,rest,profile,idle);
  const {tr,j}=mem,T=tr.starts[j]+t,at=indexAt(tr,T);
  if(activeMemory!==tr){if(activeMemory)for(const cache of [...activeMemory.samples,...activeMemory.states])cache.clear();activeMemory=tr;}
@@ -551,6 +551,56 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  const com=V.add(a.com,V.mul(V.sub(hip,a.hip),.65));
  return {...a,hip,hr,hf,axis,shoulder,R,L,f,right,arm,other,aim,racket,legs,head,gaze:{forward:gf,side:gs,up:gu},com,yaw:v.yaw,racketRoll:v.roll,memoryWeight:weight,impactBlend:a.impactBlend*(1-weight),contactGap:a.contact?V.len(V.sub(a.contact,racket)):null};
 }
+// Chest/waist drives and blocks use a compact external swing corridor.
+// Resolve the final rendered pose (including interpolated recovery), never the game state.
+function racketClearance(a,arm=a.arm,aim=a.aim){
+ const B=a.body, side=V.unit(V.sub(a.R,a.L)), axis=a.axis, fw=V.unit(pt(side.y*axis.z-side.z*axis.y,side.z*axis.x-side.x*axis.z,side.x*axis.y-side.y*axis.x));
+ const levels=[0,.25,.65,1,1+.055*B.scale/B.torso], widths=[.148,.147,.183,.198,.105], depths=[.092,.090,.112,.097,.061];
+ let worst=Infinity;
+ for(const [t,rad] of [[0,.035],[.18,.024],[.36,.016],[.58,.016],[.76,.032],[.90,.078],[1,.096],[1.12,.078],[1.25,.028]]){
+  const q=V.sub(V.add(arm.wrist,V.mul(aim,B.racketCenter*t)),a.hip),z=V.dot(q,axis)/B.torso;
+  if(z<-.06||z>levels[4]+.12)continue;
+  let i=0;while(i<3&&z>levels[i+1])i++;const u=cl((z-levels[i])/(levels[i+1]-levels[i]),0,1);
+  const w=mix(widths[i],widths[i+1],u)*B.scale+rad+.013, d=mix(depths[i],depths[i+1],u)*B.scale+rad+.013;
+  const c=Math.hypot(V.dot(q,side)/w,V.dot(q,fw)/d)-1;worst=Math.min(worst,c);
+ }
+ return worst;
+}
+function clearRacket(a){
+ if(a.special==='between')return a; // intentional through-leg stroke, separate geometry
+ const B=a.body, original=racketClearance(a),contact=a.contact, close=contact&&Math.abs(a.dt)<.045&&!a.special, anchor=a.racket;
+ if(original>=0)return a;
+ const side=V.unit(V.sub(a.R,a.L)),axis=a.axis,forward=V.unit(V.sub(a.f,V.mul(axis,V.dot(a.f,axis))));
+ const pole=V.sub(a.arm.elbow,a.R),max=B.upperArm+B.forearm-.003;
+ let best=null;
+ function candidate(w,dir,exact=false){
+  dir=V.unit(dir);if(V.len(dir)<.5)return;
+  const len=V.len(V.sub(w,a.R));if(exact&&(len>max||len<.05))return;
+  const arm=armIK(a.R,w,V.add(pole,V.mul(forward,.17*B.scale)),B.upperArm,B.forearm),racket=V.add(arm.wrist,V.mul(dir,B.racketCenter)),gap=contact?V.len(V.sub(contact,racket)):0,clear=racketClearance(a,arm,dir);
+  const change=V.len(V.sub(arm.wrist,a.arm.wrist))+.21*(1-V.dot(dir,a.aim));
+  const anchorGap=V.len(V.sub(anchor,racket));
+  const cost=change+(close?8*anchorGap:0)+Math.max(0,-clear)*15;
+  if(!best||(clear>=0&&best.clear<0)||((clear>=0)===(best.clear>=0)&&cost<best.cost))best={arm,aim:dir,racket,clear,cost,gap,anchorGap};
+ }
+ // On the impact frame solve for alternative shaft directions while keeping
+ // the shuttle at the racket centre. Reject poses outside anatomical reach.
+ if(close){
+  const line=V.unit(V.sub(anchor,a.R));
+  const u=V.unit(V.sub(forward,V.mul(line,V.dot(forward,line)))),v=V.unit(pt(line.y*u.z-line.z*u.y,line.z*u.x-line.x*u.z,line.x*u.y-line.y*u.x));
+  for(const angle of [0,.20,.40,.60,.80,1.0,1.20,1.40,1.60])for(let j=0;j<12;j++){
+   const phi=j*Math.PI/6,dir=V.add(V.mul(line,Math.cos(angle)),V.add(V.mul(u,Math.sin(angle)*Math.cos(phi)),V.mul(v,Math.sin(angle)*Math.sin(phi))));candidate(V.sub(anchor,V.mul(dir,B.racketCenter)),dir,true);
+  }
+  if(best?.clear>=0&&best.anchorGap<.008)return {...a,arm:best.arm,aim:best.aim,racket:best.racket,contactGap:best.gap};
+ }
+ // Keep the wrist forward of the shirt and the racket pointing outward/up.
+ // Choose the least displaced legal pose; the same test runs on every frame.
+ const guard=V.add(a.shoulder,V.add(V.mul(forward,.30*B.scale),V.add(V.mul(side,.17*B.scale),V.mul(axis,-.23*B.scale))));
+ const out=V.unit(V.add(V.mul(forward,.73),V.add(V.mul(side,a.ac?.back?-.15:.28),V.mul(axis,.65))));
+ for(const w of [.20,.40,.60,.80,1])for(const u of [.15,.35,.60,1])candidate(blend(a.arm.wrist,guard,w),blend(a.aim,out,u));
+ if(!best)return a;
+ return {...a,arm:best.arm,aim:best.aim,racket:best.racket,contactGap:contact?best.gap:null};
+}
+function pose(...args){return clearRacket(poseUncorrected(...args));}
 return {pose,prepareMemory};
 })();
 
@@ -702,7 +752,7 @@ const spatialArena=(()=>{const S=Smash,cl=(x,a,b)=>Math.max(a,Math.min(b,x)),mix
 const $=id=>document.getElementById(({trail:'arenaTrail',crowd:'arenaCrowd'})[id]||id);
 const shirts=['#70d1c1','#a6e6d5','#eda36e','#ffd09a'],dark=['#315e62','#38676e','#654838','#78523a'];let camera='low';const mobileQuery=matchMedia('(max-width:740px)');let cv,c,match,visible,active,rest=0,flip=false,mobile=false,W=1280,H=720;
 let scene=null,frame=null;
-function configure(target){const portrait=mobileQuery.matches;if(cv===target&&scene&&portrait===mobile)return;cv=target;mobile=portrait;W=mobile?680:1280;H=mobile?920:720;frame=null;cv.width=Math.round(W*1.5);cv.height=Math.round(H*1.5);c=cv.getContext('2d');c.setTransform(cv.width/W,0,0,cv.height/H,0,0);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}
+function configure(target){const portrait=mobileQuery.matches&&(!target.closest('.arena-layout')?.matches(':fullscreen,.live-fullscreen-fallback')||innerHeight>innerWidth);if(cv===target&&scene&&portrait===mobile)return;cv=target;mobile=portrait;W=mobile?680:1280;H=mobile?920:720;frame=null;cv.width=Math.round(W*1.5);cv.height=Math.round(H*1.5);c=cv.getContext('2d');c.setTransform(cv.width/W,0,0,cv.height/H,0,0);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}
 // Redraw even when paused or idle, without replacing the canvas or advancing playback.
 mobileQuery.addEventListener('change',()=>{if(typeof spatialIdle==='function')spatialIdle()});
 const speeds=[[0,[134,201,246]],[25,[134,201,246]],[45,[163,229,176]],[75,[255,225,111]],[110,[255,159,91]],[160,[255,84,91]]];
