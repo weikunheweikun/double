@@ -21,13 +21,6 @@
 - 默认15°视角、1倍速，可调整视角与播放速度；直播全屏仅放大比赛画面与转播记分牌，Esc 或退出按钮返回；支持连续播放、关键回合回放及模拟至间歇、局末、完赛、本站或赛季结束。
 - 胜负由逐拍表现决定，高CA不保证获胜。组合内部能力、默契、临场发挥和战术都会影响比赛结果。
 
-## 发布到 GitHub Pages
-
-1. 解压本包，将全部文件（包括 `.nojekyll`）上传至 GitHub 仓库根目录。更新已有仓库时，删除旧的 `js/quick.js` 与 `data/quick-pairs.js`，再覆盖其他文件。
-2. 进入 Settings → Pages，选择 Deploy from a branch，选 `main` 分支和 `/ (root)`，保存。
-3. 打开 Pages 提供的网页地址即可开始游戏。首次运行需要联网，直接双击本地 `index.html` 不支持生涯模式。
-4. 更新前导出存档备份；若仍显示旧版，请刷新网页。
-
 ## 关于名单
 
 初始排名、地区与积分参考2026年11月24日男双世界排名。部分公开身体资料用于角色构建，姓名经过虚构改写及中文音译，能力、潜力与技术风格为游戏设定。参考 [BadmintonPeople](https://www.badmintonpeople.com/world-rankings/)、[Odds.Directory](https://odds.directory/en/livescore/badminton/rankings/bwf-doubles-men/) 与 [Badmintonic](https://badmintonic.com/players/mens-doubles)。本游戏供个人娱乐，与 BWF 或现实运动员无官方关联，游戏表现不代表现实运动员的能力。
