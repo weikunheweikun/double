@@ -438,6 +438,19 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  if(gesture&&dt<0&&!special&&!hit.miss){const u=prepU,clip=u<.46?SmashGesture.sample(gesture.ready,gesture.load,u/.46):SmashGesture.sample(gesture.load,gesture.release,(u-.46)/.54),g=localGrip(clip),w=smooth(u/.20)*(1-smooth((u-.58)/.42))*(1-impactBlend)*.92;wantedWrist=blend(wantedWrist,g.wrist,w);aim=safeAim(aim,g.aim,w);}
  // Controlled follow-through returns to guard without adding time to the stroke.
  if(gesture?.follow&&dt>0&&!special&&!hit.miss){const u=cl(dt/M.post,0,1),g=localGrip(gesture.follow),w=smooth((u-.17)/.26)*(1-smooth((u-.52)/.48))*(1-impactBlend)*.65;wantedWrist=blend(wantedWrist,g.wrist,w);aim=safeAim(aim,g.aim,w);}
+ // Waist/chest strokes: short preparation in front of the ribs, then an
+ // external follow-through. Keep the exact contact tangent dominant at impact.
+ const compactMid=!!(hit&&!special&&!over&&!ac.type.startsWith('serve')&&contact.z>=.92*scale&&contact.z<=1.92*scale);
+ if(compactMid){
+  const z=cl((contact.z-shoulder.z)/scale,-.42,.13),back=ac.back,defense=hit.kind==='block'||hit.kind==='net';
+  const load=back?[.32,.07,z-.12,.58,-.72,.35]:[.20,.34,z-.12,.52,.78,.34];
+  const release=back?[.37,-.02,z-.08,.82,-.45,.35]:[.34,.25,z-.08,.82,.37,.40];
+  const follow=back?[.38,.20,z-.04,.78,.32,.48]:[.38,.07,z-.05,.76,-.28,.53];
+  const guard=[.29,.16,-.26,.61,.13,.78];
+  const u=dt<0?prepU:cl(dt/M.post,0,1),clip=dt<0?(u<.48?SmashGesture.sample(guard,load,u/.48):SmashGesture.sample(load,release,(u-.48)/.52)):(u<.46?SmashGesture.sample(release,defense?release:follow,u/.46):SmashGesture.sample(defense?release:follow,guard,(u-.46)/.54));
+  const g=localGrip(clip),w=smooth(env/.35)*(1-smooth(1-Math.abs(dt)/.075))*.92;
+  wantedWrist=blend(wantedWrist,g.wrist,w);aim=safeAim(aim,g.aim,w);
+ }
  // Drive the wrist and shaft through contact with a nonzero, shot-dependent tangent.
  const kinetic=hit&&SmashStrokes.impactCurve(hit,dt,M,BODY,R,aim,wantedWrist);
  if(kinetic){aim=kinetic.aim;wantedWrist=kinetic.wrist;}
@@ -486,7 +499,7 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  let kneePole=V.add(V.unit(blend(hf,footForward,.55)),V.mul(hr,j*.12)),leg=armIK(h,ankle,kneePole,BODY.thigh,BODY.shin);legs.push({h,knee:leg.elbow,ankle:leg.wrist,forward:footForward});}
  if(attack>.30&&env<.35)mode='进攻衔接 / 前压';if(exit>.30&&env<.35)mode='跨步蹬地回位';if(lunge>.45&&env<.65)mode='前场制动跨步';if(chase>.32&&env<.35)mode='转身回追';if(jump&&env>.4)mode=jumpLift>.008?(power?'跳杀 · 腾空击球':'剪刀步 · 腾空击球'):(dt<0?'起跳准备':'落地缓冲');else if(power&&env>.42)mode=dt<-.065?'重杀 · 蓄力架拍':dt<.10?'重杀 · 蹬转下压':'重杀 · 随挥回位';if(special&&env>.32)mode=special.label+(dt>.10?' · 恢复重心':'');if(hit?.miss&&env>.25)mode='受压挥空';
  const head=V.add(shoulder,V.mul(axis,BODY.headOffset));const gaze=SmashGesture.gaze(e,t,prevEvent,nextEvent,head,f,axis,pt(-f.y,f.x,0),blend(idle?.opponent||pt(p.x+front*5,p.y,1.35),other.wrist,idleServe),chase);let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
- return {com,technique:{chase,lunge,attack,exit},special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
+ return {compactMid,geometry,com,technique:{chase,lunge,attack,exit},special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
 // V16.7: a deterministic, rally-wide pose timeline. Samples carry the
 // actual previous joint state instead of initializing each stroke at ready.
 // No frame-clock state: seeking, replay, speed changes and camera switches
@@ -551,57 +564,92 @@ function poseUncorrected(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=n
  const com=V.add(a.com,V.mul(V.sub(hip,a.hip),.65));
  return {...a,hip,hr,hf,axis,shoulder,R,L,f,right,arm,other,aim,racket,legs,head,gaze:{forward:gf,side:gs,up:gu},com,yaw:v.yaw,racketRoll:v.roll,memoryWeight:weight,impactBlend:a.impactBlend*(1-weight),contactGap:a.contact?V.len(V.sub(a.contact,racket)):null};
 }
-// Chest/waist drives and blocks use a compact external swing corridor.
-// Resolve the final rendered pose (including interpolated recovery), never the game state.
-function racketClearance(a,arm=a.arm,aim=a.aim){
- const B=a.body, side=V.unit(V.sub(a.R,a.L)), axis=a.axis, fw=V.unit(pt(side.y*axis.z-side.z*axis.y,side.z*axis.x-side.x*axis.z,side.x*axis.y-side.y*axis.x));
- const levels=[0,.25,.65,1,1+.055*B.scale/B.torso], widths=[.148,.147,.183,.198,.105], depths=[.092,.090,.112,.097,.061];
+// Test the rendered torso (same ring dimensions as drawSmashPlayer),
+// including arm thickness and the full stringbed envelope. All lengths are m.
+function torsoFrame(a){
+ const side=V.unit(V.sub(a.R,a.L)),axis=a.axis;let forward=V.unit(pt(side.y*axis.z-side.z*axis.y,side.z*axis.x-side.x*axis.z,side.x*axis.y-side.y*axis.x));
+ if(V.dot(forward,a.f)<0)forward=V.mul(forward,-1); // left-handers too
+ return {side,axis,forward};
+}
+function clearance(a,arm=a.arm,aim=a.aim,frame=torsoFrame(a),checkArm=a.compactMid){
+ const B=a.body,{side,axis,forward}=frame,levels=[0,.25,.65,1,1+.055*B.scale/B.torso],widths=[.148,.147,.183,.198,.105],depths=[.092,.090,.112,.097,.061];
  let worst=Infinity;
- for(const [t,rad] of [[0,.035],[.18,.024],[.36,.016],[.58,.016],[.76,.032],[.90,.078],[1,.096],[1.12,.078],[1.25,.028]]){
-  const q=V.sub(V.add(arm.wrist,V.mul(aim,B.racketCenter*t)),a.hip),z=V.dot(q,axis)/B.torso;
-  if(z<-.06||z>levels[4]+.12)continue;
+ function point(p,rad){
+  const q=V.sub(p,a.hip),skew=V.dot(side,axis),h=(V.dot(q,axis)-skew*V.dot(q,side))/Math.max(.15,1-skew*skew),lateral=(V.dot(q,side)-skew*V.dot(q,axis))/Math.max(.15,1-skew*skew),z=h/B.torso;
+  if(h < -rad-.012 || h > levels[4]*B.torso+rad+.012)return;
   let i=0;while(i<3&&z>levels[i+1])i++;const u=cl((z-levels[i])/(levels[i+1]-levels[i]),0,1);
-  const w=mix(widths[i],widths[i+1],u)*B.scale+rad+.013, d=mix(depths[i],depths[i+1],u)*B.scale+rad+.013;
-  const c=Math.hypot(V.dot(q,side)/w,V.dot(q,fw)/d)-1;worst=Math.min(worst,c);
+  const w=mix(widths[i],widths[i+1],u)*B.scale+rad+.012,d=mix(depths[i],depths[i+1],u)*B.scale+rad+.012;
+  // Conservative expanded elliptical section; distance in metres.
+  const c=(Math.hypot(lateral/w,V.dot(q,forward)/d)-1)*Math.min(w,d);worst=Math.min(worst,c);
+ }
+ // Grip and shaft, plus a conservative roll-independent racket head envelope.
+ for(let d=0;d<=.39;d+=.035)point(V.add(arm.wrist,V.mul(aim,d)),d<.11?.028:.015);
+ for(let j=-7;j<=7;j++){const d=j*.020,rad=.094*Math.sqrt(Math.max(0,1-(d/.140)**2))+.009;point(V.add(arm.wrist,V.mul(aim,B.racketCenter+d)),rad);}
+ if(checkArm){
+  // The shoulder joint/sleeve legitimately joins the shirt. Test the arm
+  // beyond that attachment, plus the entire forearm and gripping hand.
+  for(let u=.75;u<=1.001;u+=.125)point(blend(a.R,arm.elbow,u),.035*B.scale);
+  for(let u=0;u<=1.001;u+=.10)point(blend(arm.elbow,arm.wrist,u),.038*B.scale);
+  point(arm.wrist,.047*B.scale);
  }
  return worst;
 }
 function clearRacket(a){
- if(a.special==='between')return a; // intentional through-leg stroke, separate geometry
- const B=a.body, original=racketClearance(a),contact=a.contact, close=contact&&Math.abs(a.dt)<.045&&!a.special, anchor=a.racket;
+ if(a.special==='between')return a;
+ const B=a.body,frame=torsoFrame(a),original=clearance(a,a.arm,a.aim,frame),contact=a.contact,close=contact&&Math.abs(a.dt)<.045&&!a.special,anchor=contact&&Math.abs(a.dt)<1e-6?contact:a.racket;
  if(original>=0)return a;
- const side=V.unit(V.sub(a.R,a.L)),axis=a.axis,forward=V.unit(V.sub(a.f,V.mul(axis,V.dot(a.f,axis))));
- const pole=V.sub(a.arm.elbow,a.R),max=B.upperArm+B.forearm-.003;
+ const {side,axis,forward}=frame,pole=V.sub(a.arm.elbow,a.R),max=B.upperArm+B.forearm-.001;
  let best=null;
  function candidate(w,dir,exact=false){
   dir=V.unit(dir);if(V.len(dir)<.5)return;
-  const len=V.len(V.sub(w,a.R));if(exact&&(len>max||len<.05))return;
-  const arm=armIK(a.R,w,V.add(pole,V.mul(forward,.17*B.scale)),B.upperArm,B.forearm),racket=V.add(arm.wrist,V.mul(dir,B.racketCenter)),gap=contact?V.len(V.sub(contact,racket)):0,clear=racketClearance(a,arm,dir);
-  const change=V.len(V.sub(arm.wrist,a.arm.wrist))+.21*(1-V.dot(dir,a.aim));
-  const anchorGap=V.len(V.sub(anchor,racket));
-  const cost=change+(close?8*anchorGap:0)+Math.max(0,-clear)*15;
-  if(!best||(clear>=0&&best.clear<0)||((clear>=0)===(best.clear>=0)&&cost<best.cost))best={arm,aim:dir,racket,clear,cost,gap,anchorGap};
- }
- // On the impact frame solve for alternative shaft directions while keeping
- // the shuttle at the racket centre. Reject poses outside anatomical reach.
- if(close){
-  const line=V.unit(V.sub(anchor,a.R));
-  const u=V.unit(V.sub(forward,V.mul(line,V.dot(forward,line)))),v=V.unit(pt(line.y*u.z-line.z*u.y,line.z*u.x-line.x*u.z,line.x*u.y-line.y*u.x));
-  for(const angle of [0,.20,.40,.60,.80,1.0,1.20,1.40,1.60])for(let j=0;j<12;j++){
-   const phi=j*Math.PI/6,dir=V.add(V.mul(line,Math.cos(angle)),V.add(V.mul(u,Math.sin(angle)*Math.cos(phi)),V.mul(v,Math.sin(angle)*Math.sin(phi))));candidate(V.sub(anchor,V.mul(dir,B.racketCenter)),dir,true);
+  const len=V.len(V.sub(w,a.R));if(exact&&(len>max||len<.045))return;
+  // A forward/outward elbow is particularly important for cross-body backhands.
+  const poles=a.compactMid?[pole,V.add(V.mul(forward,.85),V.add(V.mul(side,.55),V.mul(axis,-.60))),V.add(V.mul(forward,1),V.mul(axis,-.35)),V.add(V.mul(side,1),V.mul(axis,-.45)),V.mul(side,1),V.mul(forward,-1),axis,V.mul(axis,-1)]:[pole];
+  for(const ep of poles){
+   const arm=armIK(a.R,w,ep,B.upperArm,B.forearm),racket=V.add(arm.wrist,V.mul(dir,B.racketCenter)),gap=contact?V.len(V.sub(contact,racket)):0,clear=clearance(a,arm,dir,frame),anchorGap=V.len(V.sub(anchor,racket));
+   const change=V.len(V.sub(arm.wrist,a.arm.wrist))+.16*(1-V.dot(dir,a.aim))+.32*V.len(V.sub(arm.elbow,a.arm.elbow));
+   const cost=change+(close?10*anchorGap:0)+Math.max(0,-clear)*35;
+   if(!best||(clear>=0&&best.clear<0)||((clear>=0)===(best.clear>=0)&&cost<best.cost))best={arm,aim:dir,racket,clear,cost,gap,anchorGap};
   }
-  if(best?.clear>=0&&best.anchorGap<.008)return {...a,arm:best.arm,aim:best.aim,racket:best.racket,contactGap:best.gap};
  }
- // Keep the wrist forward of the shirt and the racket pointing outward/up.
- // Choose the least displaced legal pose; the same test runs on every frame.
- const guard=V.add(a.shoulder,V.add(V.mul(forward,.30*B.scale),V.add(V.mul(side,.17*B.scale),V.mul(axis,-.23*B.scale))));
- const out=V.unit(V.add(V.mul(forward,.73),V.add(V.mul(side,a.ac?.back?-.15:.28),V.mul(axis,.65))));
- for(const w of [.20,.40,.60,.80,1])for(const u of [.15,.35,.60,1])candidate(blend(a.arm.wrist,guard,w),blend(a.aim,out,u));
- if(!best)return a;
- return {...a,arm:best.arm,aim:best.aim,racket:best.racket,contactGap:contact?best.gap:null};
+ const result=()=>({...a,arm:best.arm,aim:best.aim,racket:best.racket,contactGap:contact?best.gap:null});
+ if(close){
+  const line=V.unit(V.sub(anchor,a.R));let u=V.unit(V.sub(forward,V.mul(line,V.dot(forward,line))));if(V.len(u)<.1)u=V.unit(V.sub(side,V.mul(line,V.dot(side,line))));const v=V.unit(pt(line.y*u.z-line.z*u.y,line.z*u.x-line.x*u.z,line.x*u.y-line.y*u.x));
+  candidate(V.sub(anchor,V.mul(a.aim,B.racketCenter)),a.aim,true);
+  // Search the reachable shaft cone with dense angular sampling; all these
+  // alternatives preserve the racket centre and the engine's shuttle path.
+  const d=V.len(V.sub(anchor,a.R)),minCos=cl((d*d+B.racketCenter**2-max*max)/(2*Math.max(.001,d*B.racketCenter)),-1,1),maxAngle=Math.acos(minCos);
+  for(let k=0;k<=8;k++){const angle=maxAngle*k/8;for(let j=0;j<16;j++){const phi=j*Math.PI/8,dir=V.add(V.mul(line,Math.cos(angle)),V.add(V.mul(u,Math.sin(angle)*Math.cos(phi)),V.mul(v,Math.sin(angle)*Math.sin(phi))));candidate(V.sub(anchor,V.mul(dir,B.racketCenter)),dir,true);}}
+  if(best?.clear>=0&&best.anchorGap<.008)return result();
+ }
+ // Recovery and preparation: keep the racket outside the torso instead of
+ // flipping it through the chest. Try minimally displaced poses first.
+ candidate(a.arm.wrist,a.aim);
+ const h=cl(V.dot(V.sub(a.arm.wrist,a.shoulder),axis)/B.scale,-.48,.08),lateral=cl(V.dot(V.sub(a.arm.wrist,a.shoulder),side)/B.scale,-.12,.40);
+ const guard=V.add(a.shoulder,V.add(V.mul(forward,.34*B.scale),V.add(V.mul(side,lateral*B.scale),V.mul(axis,h*B.scale))));
+ const out=V.unit(V.add(V.mul(forward,.75),V.add(V.mul(side,a.ac?.back?-.35:.40),V.mul(axis,.60))));
+ for(const w of [.20,.40,.65,1])for(const u of [0,.25,.55,1])candidate(blend(a.arm.wrist,guard,w),blend(a.aim,out,u));
+ if(!best||best.clear<0){
+  for(const x of [.27,.38,.48])for(const y of [.02,.20,.38,.52])for(const z of [-.34,-.18,0])for(const dir of [out,forward,V.unit(V.add(forward,side)),V.unit(V.add(forward,axis))])candidate(V.add(a.shoulder,V.add(V.mul(forward,x*B.scale),V.add(V.mul(side,y*B.scale),V.mul(axis,z*B.scale)))),dir);
+ }
+ return best?result():a;
 }
-function pose(...args){return clearRacket(poseUncorrected(...args));}
-return {pose,prepareMemory};
+// Very close body shots require the player to make room, not move the shuttle.
+// Tilt the chest away from the recorded contact with a smooth time envelope;
+// keep the planted pelvis/feet and anatomical segment lengths intact.
+function makeRoom(a){
+ if(!a.compactMid||!a.geometry||!a.contact||a.special)return a;
+ const B=a.body,g=a.geometry,d=V.sub(a.contact,g.center),flat=pt(d.x,d.y,0),r=V.len(flat),height=a.contact.z-g.hip.z;
+ if(r>=.31*B.scale||height<.12*B.scale||height>B.torso+.10*B.scale)return a;
+ const weight=smooth(1-Math.abs(a.dt)/Math.min(a.dt<0?a.M.pre:a.M.post,.14)),away=r>.025?V.mul(flat,-1/r):V.mul(a.f,-1);
+ const shift=cl((.33*B.scale-r)*1.15,0,.25*B.scale)*weight;
+ if(shift<1e-6)return a;
+ const axis=V.unit(V.add(V.mul(a.axis,B.torso),V.mul(away,shift))),shoulder=V.add(a.hip,V.mul(axis,B.torso)),move=V.sub(shoulder,a.shoulder),side=V.unit(V.sub(a.R,a.L)),R=V.add(shoulder,V.mul(side,B.shoulderHalf)),L=V.sub(shoulder,V.mul(side,B.shoulderHalf));
+ const arm=armIK(R,a.arm.wrist,V.sub(a.arm.elbow,a.R),B.upperArm,B.forearm),other=armIK(L,V.add(a.other.wrist,move),V.sub(a.other.elbow,a.L),B.upperArm,B.forearm),racket=V.add(arm.wrist,V.mul(a.aim,B.racketCenter));
+ return {...a,axis,shoulder,R,L,arm,other,racket,head:V.add(shoulder,V.mul(axis,B.headOffset)),com:V.add(a.com,V.mul(move,.40)),contactGap:V.len(V.sub(a.contact,racket))};
+}
+function pose(...args){return clearRacket(makeRoom(poseUncorrected(...args)));}
+return {pose,prepareMemory,clearance};
 })();
 
 
