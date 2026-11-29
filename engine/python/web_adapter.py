@@ -18,7 +18,7 @@ ROSTER=json.loads((ROOT/'players.json').read_text())
 BASE=json.loads((ROOT/'players.json').read_text())
 
 # Each saved career belongs to a specific discipline and roster.
-ROSTER_ID='md-1.0-fixed-pairs'
+ROSTER_ID='md-2.3-ranked-20261124'
 def roster_preview():
     s=m.create(42,roster_input=ROSTER)
     return [person(p) for p in s['players']]
@@ -165,7 +165,7 @@ def fictionalize(s):
             else:p.pop('zh',None)
             for k in ('height_cm','handedness'):
                 if not p.get(k):p[k]=base[k]
-            p.update(real=False,profile_provenance='虚构球员档案',profile_version='md-1.0',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
+            p.update(real=False,profile_provenance='排名参考的虚构组合',profile_version='md-2.3',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
             p.pop('profile_sources',None);p.pop('external_rating',None)
         complete_body(p,(s['world_seed'],pid))
     names={p['id']:p['name'] for p in s['players']+s['retired_players']}
@@ -174,7 +174,7 @@ def fictionalize(s):
             if row['id'] in names:row['name']=names[row['id']]
     for row in s['lifecycle_history']:
         if row['id'] in names:row['name']=names[row['id']]
-    s['rules']['profile_dataset']='fictional fixed MD partnerships'
+    s['rules']['profile_dataset']='排名参考的虚构男双组合'
 
 def view(s):
     roster=[athlete_identity(s)] if athlete_identity(s) is not None else []; hist=[r for r in s['matches'] if set((r['a'],r['b']))&set(roster)]
@@ -287,10 +287,10 @@ def handle(action,data):
         S=m.create(int(data.get('seed',secrets.randbits(32))),roster_input=roster,selected=ids)
         if 'custom' in data:
             own=next(p for p in S['players'] if p['id']==ids[0]);own['origin']='user_created';own['birthdate_source']='玩家自建生日';S['rules']['custom_player']=True
-        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-2.2';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='fictional fixed MD partnerships';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
+        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-2.3';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='排名参考的虚构男双组合';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
     elif action=='restore':
         s=json.loads(data['save']);
-        if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('请选择 SMASH 男双 v1.0 的组合生涯存档。')
+        if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('此存档使用旧版球员名单。请在 v2.3 重新开启生涯。')
         if s.get('version')!=m.VERSION:raise ValueError('此存档格式不受支持，请使用兼容的男双生涯存档')
         # Preserve old closed/frozen deadlines, migrate only open or future events.
         if not s.get('ui_registration_v76'):
@@ -377,7 +377,7 @@ def handle(action,data):
         else:raise ValueError('未知操作')
     S['rules']['engine']='SMASH MD 1.1 four-player spatial kernel; compact background events'
     S['rules']['registration']='station-day entry and draw; one overlapping event per managed team; existing frozen entries preserved'
-    S['ui_revision']='MD-2.2'
+    S['ui_revision']='MD-2.3'
     if compact_point:
         pending=match_pending(S);active=S['v42']['events'][data['event']]['active']
         # Only transmit the new display row; persist the active match independently of the world archive.

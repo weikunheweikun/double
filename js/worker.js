@@ -1,11 +1,11 @@
 /* Career worker. No blob URLs or embedded source code. */
-importScripts("../engine/spatial.js?v=md22", "../engine/doubles.js?v=2.2", "../engine/spatial-bridge.js?v=2.2");
-// Pinned runtime: same Pyodide version as the offline MD v2.2 package.
+importScripts("../engine/spatial.js?v=md23", "../engine/doubles.js?v=2.3", "../engine/spatial-bridge.js?v=2.3");
+// Pinned runtime: same Pyodide version as the offline MD v2.3 package.
 const runtimeURL='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const rootURL=new URL('../',self.location.href);
 let py,initializing;
 async function fetchText(path){
- const url=new URL(path,rootURL);url.searchParams.set('v','md22');const res=await fetch(url);
+ const url=new URL(path,rootURL);url.searchParams.set('v','md23');const res=await fetch(url);
  if(!res.ok)throw Error(`无法读取 ${path} (HTTP ${res.status})`);
  return res.text();
 }
@@ -22,7 +22,7 @@ async function start(){
  const sources=loadSources();
  // Attach a rejection handler immediately while the external runtime loads.
  sources.catch(()=>{});
- try { importScripts(runtimeURL+'pyodide.js'); } catch(e) { throw Error('无法加载 Pyodide CDN，请检查网络连接后重试：'+(e.message||e)); }
+ try { importScripts(runtimeURL+'pyodide.js'); } catch(e) { throw Error('无法加载游戏，请检查网络连接后重试。'); }
  const [runtime,entries]=await Promise.all([loadPyodide({indexURL:runtimeURL}),sources]);
  runtime.FS.mkdir('/smash');runtime.FS.mkdir('/smash/engine');
  for(const [name,content] of entries)runtime.FS.writeFile('/smash/'+name,content,{encoding:'utf8'});
@@ -34,7 +34,7 @@ self.onmessage=({data:m})=>{queue=queue.then(()=>handleMessage(m));};
 async function handleMessage(m){
  try{
   if(m.action==='init'){initializing ||= start();await initializing;}
-  if(!py)throw Error('比赛引擎尚未初始化');
+  if(!py)throw Error('游戏尚未准备完成');
   py.globals.set('web_action',m.action==='init'?'preview':m.action);
   py.globals.set('web_data',JSON.stringify(m.data||{}));
   const result=JSON.parse(await py.runPythonAsync('web_adapter.rpc(web_action,web_data)'));
