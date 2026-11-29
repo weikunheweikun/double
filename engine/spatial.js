@@ -53,7 +53,7 @@ function mobility(p,f){const body=bodyFor(p),agility=athletic(p,'灵活性'),siz
 // Rest-to-rest triangular/trapezoidal footwork, with acceleration and braking.
 // V12.7 shared contact skeleton: root is the ground projection of pelvis, not the racket.
 // Nominal body dimensions are model assumptions; the racket length rule is an external constraint.
-const BODY=Object.freeze({ankle:.045,hip:.87,torso:.49,headOffset:.205,headRadius:.105,shoulderHalf:.181,hipHalf:.115,upperArm:.31,forearm:.29,thigh:.43,shin:.44,racketCenter:.52});
+const BODY=Object.freeze({ankle:.045,hip:.87,torso:.49,headOffset:.205,headRadius:.105,shoulderHalf:.195,hipHalf:.110,upperArm:.31,forearm:.29,thigh:.43,shin:.44,racketCenter:.52});
 // 167 cm is the original nominal standing height. Segment ratios are estimated,
 // not individually measured. Racket dimensions and court stay fixed.
 const bodyCache=new Map();

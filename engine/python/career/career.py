@@ -38,14 +38,14 @@ def select(s,ids):
     c['roster']=ids;c['annual_salary_commitment']=c['annual_bonus_cap']=0;c['operating_budget']['annual_salary']=c['operating_budget']['annual_bonus_max']=0
     return ids
 
-def play(s,eid,until='match',retire_id=None,fast=False):
+def play(s,eid,until='match',retire_id=None,fast=False,skip_plan=None):
     v=s['v42']['events'][eid]
     if v['settled'] or v['cursor']>=len(v['queue']):raise ValueError('no match')
     item=v['queue'][v['cursor']];a,b=item['a'],item['b'];n=len(s['matches'])
     ratings=[player(s,i)['ability'] if i is not None else None for i in (a,b)]
     if not v['active']:qual.recover_same_day(s,eid,item)
     was_settled=v['settled']; old_injuries=set(s['v42']['injuries'])
-    result=old.play(s,eid,until,retire_id,fast=fast)
+    result=old.play(s,eid,until,retire_id,fast=fast,skip_plan=skip_plan)
     if v['settled'] and not was_settled:news.settled(s,event(s,eid),v)
     for i in set(s['v42']['injuries'])-old_injuries:news.injury(s,int(i))
     if len(s['matches'])>n:s['matches'][-1]['development_CA']=ratings # growth diagnostic only
@@ -104,7 +104,7 @@ def tick(s):
         view=s.copy();cutoff=dateadd(day,-168);view['matches']=[m for m in s['matches'] if m['date']>=cutoff];view['v42']=s['v42']|{'injury_history':[x for x in s['v42']['injury_history'] if x['until']>=dateadd(day,-7)]};growth_week(view,day)
     rank.rankings(s);update_bests(s);refresh_interest(s);news.weekly(s)
 
-def run(s,target,auto=False,fast_auto=False,stop_event=None):
+def run(s,target,auto=False,fast_auto=False,stop_event=None,skip_plan=None):
     D(target)
     if not s['date']<=target or D(target).year>2099:raise ValueError('invalid target (through 2099)')
     def tournament_done():
@@ -145,7 +145,9 @@ def run(s,target,auto=False,fast_auto=False,stop_event=None):
             while not v['settled'] and v['cursor']<len(v['queue']) and v['queue'][v['cursor']]['date']==s['date']:
                 item=v['queue'][v['cursor']]
                 if not auto and eid!=stop_event and {item['a'],item['b']}&set(s['club']['roster']) and (v['active'] or qual.playable(s,eid,item)):return {'pause':'match','event':eid,'match':item,'date':s['date']}
-                play(s,eid,fast=(auto and fast_auto) or eid==stop_event)
+                own=bool({item['a'],item['b']}&set(s['club']['roster']))
+                chosen=skip_plan if own and (auto or eid==stop_event) else None
+                play(s,eid,fast=((auto and fast_auto) or eid==stop_event) and chosen is None,skip_plan=chosen)
                 if tournament_done():return tournament_result()
         if s['date'].endswith('-12-31'):close(s)
         if s['date']==target:return {'finished':True,'date':target} if stop_event is None else {'pause':'tournament_pending','event':stop_event,'date':s['date']}

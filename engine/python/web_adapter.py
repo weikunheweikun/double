@@ -98,6 +98,19 @@ def prematch_history(s, a, b):
                 meetings.append(dict(date=r['date'],event_id=r['event_id'],winner=ids.index(r['winner']),history=games if pair==ids else [g[::-1] for g in games]))
     return dict(wins=wins,recent=recent,meetings=meetings,analytics=[player_report(s,i,10) for i in ids])
 
+from md_tactics import COACH_OPTIONS, COACH_DEFAULT, clean_plan
+
+def previous_coach(s,pid):
+    for r in reversed(s['matches']):
+        if pid not in (r['a'],r['b']) or r.get('outcome')!='played':continue
+        key=str(pid)
+        if key in r.get('final_coach_by_player',{}):return clean_plan(r['final_coach_by_player'][key])
+        # Old saves: only reconstruct from an actual spatial final rally.
+        if r.get('simulation_mode')=='spatial' and r.get('log'):
+            return clean_plan(r['log'][-1].get('coach_plans',{}).get(str([r['a'],r['b']].index(pid)),COACH_DEFAULT))
+        return None
+    return None
+
 def match_pending(s):
     for eid,v in sorted(s['v42']['events'].items()):
         if not v['settled'] and v['cursor']<len(v['queue']):
@@ -106,13 +119,14 @@ def match_pending(s):
                 out={**public_match({**it,'event_id':eid},v['active']),**group_info(v,it)}
                 if not out['log']:
                     out['prematch']=prematch_history(s,it['a'],it['b'])
+                    out['previous_coach_plans']={str(i):plan for i,pid in enumerate((it['a'],it['b'])) if pid in s['club']['roster'] and (plan:=previous_coach(s,pid)) is not None}
                 if not v['active']:
                     players={p['id']:p for p in s['players']}
                     match=old.start_match_v71(s,eid,it['a'],it['b'],it['stage'],it['serial'])
                     out['server'],out['ends']=match.server,match.ends
                     out['body_profiles']=[{k:players.get(i,{}).get(k) for k in ('height_cm','handedness','members')} for i in (it['a'],it['b'])]
                 coach=s.get('coach_current',{})
-                out['coach_plans']=coach.get('plans',{}) if coach.get('key')==[eid,it['serial'],it['a'],it['b']] else {}
+                out['coach_plans']={k:clean_plan(v) for k,v in coach.get('plans',{}).items()} if coach.get('key')==[eid,it['serial'],it['a'],it['b']] else {}
                 return out
     return None
 
@@ -273,7 +287,7 @@ def handle(action,data):
         S=m.create(int(data.get('seed',secrets.randbits(32))),roster_input=roster,selected=ids)
         if 'custom' in data:
             own=next(p for p in S['players'] if p['id']==ids[0]);own['origin']='user_created';own['birthdate_source']='玩家自建生日';S['rules']['custom_player']=True
-        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-1.1';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='fictional fixed MD partnerships';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
+        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-1.8';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='fictional fixed MD partnerships';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
     elif action=='restore':
         s=json.loads(data['save']);
         if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('请选择 SMASH 男双 v1.0 的组合生涯存档。')
@@ -330,13 +344,14 @@ def handle(action,data):
         elif action=='withdraw':old.withdraw(S,data['event'],int(data['id']),data.get('reason','voluntary'));result={'withdrawn':True}
         elif action=='run':
             if not S['club']['roster']:raise ValueError('个人生涯已结束，请查看生涯历史')
+            skip_plan=clean_plan(data['skip_plan'],strict=True) if 'skip_plan' in data else None
             stop_event=data.get('stop_event')
             if stop_event is not None:
                 v=S['v42']['events'].get(stop_event); e=next((e for e in S['calendar'] if e['id']==stop_event),None)
                 if not v or not e or S['career_player_id'] not in v.get('entries',[]):raise ValueError('只能模拟已入围的当前赛事')
                 # Registration decisions for other stations remain manual.
-                result=m.run(S,max(S['date'],e['end']),False,stop_event=stop_event)
-            else:result=m.run(S,data['target'],bool(data.get('auto',False)),fast_auto=bool(data.get('fast_auto',False)))
+                result=m.run(S,max(S['date'],e['end']),False,stop_event=stop_event,skip_plan=skip_plan)
+            else:result=m.run(S,data['target'],bool(data.get('auto',False)),fast_auto=bool(data.get('fast_auto',False)),skip_plan=skip_plan)
         elif action=='coach':
             pending=match_pending(S)
             if not pending or pending['event_id']!=data.get('event') or pending['serial']!=data.get('serial') or not pending['spatial']:raise ValueError('当前比赛不支持战术调整')
@@ -347,23 +362,22 @@ def handle(action,data):
             clean={}
             for i,v in plans.items():
                 if i not in ('0','1') or pending[('a','b')[int(i)]] not in S['club']['roster'] or not isinstance(v,dict):raise ValueError('只能调整自己的比赛战术')
-                options={'mode':('auto','balanced','attack','control','counter','net','endurance','safe'),'target':('auto','front','rear','corners','backhand','body','seam','member1','member2'),'risk':('normal','low','high'),'pace':('normal','slow','fast'),'recovery':('auto','front','rear'),'serve':('auto','short','flick'),'rotation':('dynamic','fixed')}
-                defaults={'mode':'auto','target':'auto','risk':'normal','pace':'normal','recovery':'auto','serve':'auto','rotation':'dynamic'}
-                plan={k:v.get(k,defaults[k]) for k in options}
-                if any(plan[k] not in values for k,values in options.items()):raise ValueError('无效战术选项')
-                if plan!=defaults:clean[i]=plan
+                plan=clean_plan(v,strict=True)
+                if plan!=COACH_DEFAULT:clean[i]=plan
             S['coach_current']={'key':[pending['event_id'],pending['serial'],pending['a'],pending['b']],'plans':clean}
             result={'coach':True}
         elif action=='play':
             pending=match_pending(S)
             if not pending or pending['event_id']!=data['event'] or pending['serial']!=data['serial']:raise ValueError('当前比赛已变化，请刷新')
+            skip_plan=clean_plan(data['skip_plan'],strict=True) if 'skip_plan' in data else None
+            if skip_plan is not None and (data.get('until') not in ('interval','game','match') or not pending['spatial']):raise ValueError('当前比赛不支持跳过战术')
             was_active=bool(S['v42']['events'][data['event']]['active'])
-            result=m.play(S,data['event'],data.get('until','point'),retire_id=data.get('retire_id'))
+            result=m.play(S,data['event'],data.get('until','point'),retire_id=data.get('retire_id'),skip_plan=skip_plan)
             compact_point=bool(data.get('compact') and was_active and data.get('until')=='point' and result.get('pause')=='in_match' and data.get('retire_id') is None)
         else:raise ValueError('未知操作')
     S['rules']['engine']='SMASH MD 1.1 four-player spatial kernel; compact background events'
     S['rules']['registration']='station-day entry and draw; one overlapping event per managed team; existing frozen entries preserved'
-    S['ui_revision']='MD-1.1'
+    S['ui_revision']='MD-1.8'
     if compact_point:
         pending=match_pending(S);active=S['v42']['events'][data['event']]['active']
         # Only transmit the new display row; persist the active match independently of the world archive.

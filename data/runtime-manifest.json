@@ -1,5 +1,5 @@
 {
-  "version": "MD-1.6",
+  "version": "MD-1.8",
   "files": [
     {
       "path": "engine/attributes.py",
@@ -124,6 +124,10 @@
     {
       "path": "engine/md_pairs.py",
       "url": "engine/python/core/md_pairs.py"
+    },
+    {
+      "path": "engine/md_tactics.py",
+      "url": "engine/python/match/md_tactics.py"
     }
   ]
 }

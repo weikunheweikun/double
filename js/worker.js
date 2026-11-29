@@ -1,11 +1,11 @@
 /* Career worker. No blob URLs or embedded source code. */
-importScripts("../engine/spatial.js?v=md16", "../engine/doubles.js?v=1.6", "../engine/spatial-bridge.js?v=1.6");
-// Pinned runtime: same Pyodide version as the offline MD v1.6 package.
+importScripts("../engine/spatial.js?v=md19", "../engine/doubles.js?v=1.9", "../engine/spatial-bridge.js?v=1.9");
+// Pinned runtime: same Pyodide version as the offline MD v1.9 package.
 const runtimeURL='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const rootURL=new URL('../',self.location.href);
 let py,initializing;
 async function fetchText(path){
- const url=new URL(path,rootURL);url.searchParams.set('v','md16');const res=await fetch(url);
+ const url=new URL(path,rootURL);url.searchParams.set('v','md19');const res=await fetch(url);
  if(!res.ok)throw Error(`无法读取 ${path} (HTTP ${res.status})`);
  return res.text();
 }

@@ -5,18 +5,15 @@ const MDQuick=(()=>{
   function field(){return preview.length?preview:globalThis.MDQuickPairs;}
   function teams(){return game.ids.map(id=>field()[id]);}
   function options(index){return field().map((x,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(x.name)+'</option>').join('');}
-  const modes={auto:'自适应',balanced:'均衡',net:'抢网封压',attack:'连续下压',counter:'防守反击',safe:'稳健过渡',control:'拉吊控制',endurance:'体能消耗'};
-  const targets={auto:'自动',seam:'两人结合部',body:'追身',member1:'对方1号',member2:'对方2号',corners:'两侧空当',backhand:'反手侧',front:'前场',rear:'后场'};
-  const choices=(items)=>Object.entries(items).map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
-  function coachPanel(i){return `<details class="md-coach" ${i===0?'open':''}><summary>${i?'B':'A'} 组战术 · 下一分生效</summary><div class="md-coach-grid"><label>打法<select id="qMode${i}">${choices(modes)}</select></label><label>落点<select id="qTarget${i}">${choices(targets)}</select></label><label>发球<select id="qServe${i}">${choices({auto:'混合发球',short:'短发为主',flick:'多偷后场'})}</select></label><label>轮转<select id="qRotation${i}">${choices({dynamic:'动态轮转',fixed:'固定前后分工'})}</select></label><label>风险<select id="qRisk${i}">${choices({normal:'均衡',low:'稳健',high:'激进'})}</select></label></div></details>`;}
-  function readCoach(i){return {mode:$('qMode'+i).value,target:$('qTarget'+i).value,serve:$('qServe'+i).value,rotation:$('qRotation'+i).value,risk:$('qRisk'+i).value};}
+  function coachPanel(i){return `<details class="md-coach" ${i===0?'open':''}><summary>${i?'B':'A'} 组男双战术 · 下一分生效</summary><div class="md-coach-grid">${SmashMD.tacticFields.map(([k,label,opts])=>`<label>${label}<select title="${esc(opts.auto[1])}" id="qTactic-${k}-${i}">${Object.entries(opts).map(([v,t])=>`<option value="${v}">${esc(t[0])}</option>`).join('')}</select></label>`).join('')}</div></details>`;}
+  function readCoach(i){return SmashMD.normalizeTactics(Object.fromEntries(SmashMD.tacticFields.map(([k])=>[k,$('qTactic-'+k+'-'+i).value])));}
   function open(){
     cancelAnimationFrame(frame);
     game={ids:[0,1],seed:crypto.getRandomValues(new Uint32Array(1))[0],server:0,ends:0,score:[0,0],games:[0,0],
       history:[],right:[0,0],total:0,interval_done:false,strain:[0,0],carry:[0,0],chronic:[0,0],tacticalState:[],done:false};
     game.server=game.seed%2;game.ends=(game.seed>>>1)%2;
     rally=null;clock=0;tick=0;speed=1;paused=true;auto=false;skipMode=null;book=[];lastPaint='';spatialArena.setCamera('medium');
-    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v1.6</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
+    $('root').innerHTML=`<main class="md-quick"><header class="md-head"><div><small>SMASH &nbsp; / &nbsp; MD v1.9</small><h1>男双快速对打</h1></div><button onclick="MDQuick.exitGame()">组合生涯 →</button></header>
       <section class="md-quick-body"><div class="md-quick-match"><div class="md-score" id="quickScore"></div>
       <div class="md-stage"><canvas id="spatialCourt" aria-label="男双四人球场"></canvas></div>
       <div class="md-quick-controls"><button class="primary" id="mdGo" onclick="MDQuick.toggle()">开始第一分</button><button id="mdReplay" onclick="MDQuick.replay()" disabled>回放本分</button>
@@ -57,7 +54,7 @@ const MDQuick=(()=>{
     $('quickMetrics').textContent=list.length?`${list.length} 分 · ${(shots/list.length).toFixed(1)} 拍/回合 · ${(sec/list.length).toFixed(1)} 秒/回合 · 避让调整 ${avoided} · 残余近身 ${conflicts}`:'三局两胜 · 每局 15 分';
     $('qA').disabled=$('qB').disabled=!!rally||!!skipMode;
     $('qAuto').disabled=!!skipMode||!!(game.done&&finished);
-    for(let i=0;i<2;i++)for(const key of ['Mode','Target','Serve','Rotation','Risk'])$('q'+key+i).disabled=!!skipMode;
+    for(let i=0;i<2;i++)for(const [key] of SmashMD.tacticFields)$('qTactic-'+key+'-'+i).disabled=!!skipMode;
     $('mdReplay').disabled=!finished||!!skipMode;$('qNew').disabled=!!skipMode;
     for(const key of ['qInterval','qGame','qFinish'])$(key).disabled=!!skipMode||!!(game.done&&finished);
     $('qAuto').checked=auto;

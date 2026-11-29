@@ -124,7 +124,9 @@ class AttributeMatch(Match):
             attrs=dict(p)
             players.append({'name':str(i),'style':self.styles[i] if len(self.styles)==2 else style_for(p),'attrs':attrs,'raw':p,'formAdjustment':common*0.70,**(self.body_profiles[i] if len(self.body_profiles)==2 else {})})
             plan=getattr(self,'coach_plans',{}).get(str(i))
-            if plan:players[-1]['coach']=plan
+            if plan:
+                from md_tactics import clean_plan
+                players[-1]['coach']=clean_plan(plan)
         x=dict(right=self.service_right,memberLoad=self.member_load,players=players,seed=self.rng.getrandbits(32),score=self.score,games=self.games,history=self.history,ends=self.ends,server=self.server,interval_done=self.interval_done,fatigue=[clip(f*1.8*0.42,0,70) for f in base_f],strain=self.strain,carry=self.carry,chronic=self.chronic,total=len(self.log),detail=self.spatial_detail,key_point=key,tacticalMemory=self.tactical_memory,tacticalState=self.tactical_state)
         rally=json.loads(spatialPoint(json.dumps(x,ensure_ascii=False)))
         mapping={'short':'serve','long':'serve','clear':'control','punch':'control','push':'control','drop':'control','smash':'attack','half':'attack','drive':'attack','net':'net','kill':'net','lift':'defense','block':'defense'}
