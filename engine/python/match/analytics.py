@@ -37,8 +37,8 @@ def position(plan,t):
 
 def cell(side,p):
     x,y=p;d=6.7-x if side==0 else x-6.7;y=y if side==0 else -y
-    if not math.isfinite(d+y) or not 0<=d<=6.7 or abs(y)>2.59:return None
-    return min(DEPTHS-1,int(d/6.7*DEPTHS))*COLS+min(COLS-1,int((y+2.59)/5.18*COLS))
+    if not math.isfinite(d+y) or not 0<=d<=6.7 or abs(y)>3.05:return None
+    return min(DEPTHS-1,int(d/6.7*DEPTHS))*COLS+min(COLS-1,int((y+3.05)/6.10*COLS))
 
 COUNTS=('points','winners','forced','errors','serve_won','serve_played','receive_won','receive_played','short_won','short_played','long_won','long_played','shots','tech_points','spatial_points','distance_points','distance','sample_matches','spatial_matches')
 def empty():return {**dict.fromkeys(COUNTS,0),'land':[0]*48,'move':[0]*48}
@@ -55,6 +55,12 @@ def summarize(log):
                 if ok:s[key+'_played']+=1;s[key+'_won']+=won
             ds=row.get('distance') or []
             if len(ds)>i and isinstance(ds[i],(int,float)) and math.isfinite(ds[i]):s['distance']+=ds[i];s['distance_points']+=1
+        if 'md_heat' in row:
+            for i,grid in enumerate(row['md_heat']):
+                sides[i]['spatial_points']+=1
+                for key in ('land','move'):
+                    sides[i][key]=[a+b for a,b in zip(sides[i][key],grid[key])]
+            continue
         r=row.get('spatial') or {};events=r.get('events') or [];ends=r.get('ends')
         if not events or ends not in (0,1):continue
         for s in sides:s['spatial_points']+=1
@@ -66,7 +72,8 @@ def summarize(log):
             duration=e.get('duration',0)
             if not isinstance(duration,(int,float)) or not math.isfinite(duration) or duration<=0:continue
             steps=max(1,math.ceil(duration/.12));dt=duration/steps
-            for i,plan in enumerate((e.get('plans') or [])[:2]):
+            for member,plan in enumerate(e.get('plans') or []):
+                i=member//2
                 if not plan:continue
                 for k in range(steps):
                     try:j=cell(i^ends,position(plan,(k+.5)*dt))

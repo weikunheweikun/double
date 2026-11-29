@@ -12,7 +12,7 @@ from random import Random
 
 def complete_body(p,identity):
     r=Random(seed(157,"body",identity))
-    if not isinstance(p.get("height_cm"),(int,float)) or not 140<=p["height_cm"]<=200:p["height_cm"]=max(153,min(183,round(r.gauss(168,5))))
+    if not isinstance(p.get("height_cm"),(int,float)) or not 140<=p["height_cm"]<=200:p["height_cm"]=max(164,min(198,round(r.gauss(179,5))))
     if p.get("handedness") not in ("left","right"):p["handedness"]="left" if r.random()<.12 else "right"
     return p
 def create(world_seed,year=2027,club_name="新俱乐部",city="未指定",cash=30_000_000,count=100,roster_input=None):
@@ -26,7 +26,7 @@ def create(world_seed,year=2027,club_name="新俱乐部",city="未指定",cash=3
             p['attributes_status']='stable synthetic profile; not verified athlete data'
         else:
             p['attributes_status']=entry.get('profile_provenance','supplied profile')
-        for k in ('bwf_rank','bwf_points','dob','age_verified','zh','profile_style','profile_provenance','profile_sources','previous_reference_CA','dob_source','synthetic_archetype','age_basis','history_sample_count','profile_basis','height_cm','handedness','external_rating','profile_confidence','style_evidence'):
+        for k in ('bwf_rank','bwf_points','dob','age_verified','zh','profile_style','profile_provenance','profile_sources','previous_reference_CA','dob_source','synthetic_archetype','age_basis','history_sample_count','profile_basis','height_cm','handedness','members','discipline','gender','external_rating','profile_confidence','style_evidence'):
             if k in entry:p[k]=entry[k]
         complete_body(p,(world_seed,p['name'],p['country']))
         if 'profile_style' in entry:p['profile_version']=entry.get('profile_version','10.9.2-ws')
@@ -34,7 +34,7 @@ def create(world_seed,year=2027,club_name="新俱乐部",city="未指定",cash=3
         g=p['development'];g['potential_hidden']=max(g['potential_hidden'],p['ability']);g['v53_potential']['baseline']=g['potential_hidden']
         center=round(g['potential_hidden']);p['potential_estimate']=[max(35,center-3),min(99,center+3)]
     for i,p in enumerate(sorted(s['players'],key=lambda p:(-p['ability'],p['id'])),1):p['rank']=i
-    s['rules']['scoring']='3x15 cap 21 interval 8; rally scoring';s['version']=VERSION;s['rules']['engine']=VERSION;s['rules']['ai_tactics']=False;s['rules']['match_decisions']='autonomous attribute-based';s['rules']['CA']='derived weighted attribute mean';s['rules']['profile_dataset']='WS sourced biographical data and modeled skill priors'   
+    s['rules']['scoring']='3x15 cap 21 interval 8; rally scoring';s['version']=VERSION;s['rules']['engine']=VERSION;s['rules']['ai_tactics']=False;s['rules']['match_decisions']='autonomous attribute-based';s['rules']['CA']='derived weighted attribute mean';s['rules']['profile_dataset']='fictional fixed men’s doubles pairs'   
     return init(s)
 def main():
     ap=argparse.ArgumentParser()

@@ -1,10 +1,11 @@
 /* Career worker. No blob URLs or embedded source code. */
-importScripts("../engine/spatial.js?v=16.8", "../engine/spatial-bridge.js?v=16.3");
-const CDN='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
+importScripts("../engine/spatial.js?v=md16", "../engine/doubles.js?v=1.6", "../engine/spatial-bridge.js?v=1.6");
+// Pinned runtime: same Pyodide version as the offline MD v1.6 package.
+const runtimeURL='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const rootURL=new URL('../',self.location.href);
 let py,initializing;
 async function fetchText(path){
- const url=new URL(path,rootURL);url.searchParams.set('v','16.3');const res=await fetch(url);
+ const url=new URL(path,rootURL);url.searchParams.set('v','md16');const res=await fetch(url);
  if(!res.ok)throw Error(`无法读取 ${path} (HTTP ${res.status})`);
  return res.text();
 }
@@ -21,8 +22,8 @@ async function start(){
  const sources=loadSources();
  // Attach a rejection handler immediately while the external runtime loads.
  sources.catch(()=>{});
- importScripts(CDN+'pyodide.js');
- const [runtime,entries]=await Promise.all([loadPyodide({indexURL:CDN}),sources]);
+ try { importScripts(runtimeURL+'pyodide.js'); } catch(e) { throw Error('无法加载 Pyodide CDN，请检查网络连接后重试：'+(e.message||e)); }
+ const [runtime,entries]=await Promise.all([loadPyodide({indexURL:runtimeURL}),sources]);
  runtime.FS.mkdir('/smash');runtime.FS.mkdir('/smash/engine');
  for(const [name,content] of entries)runtime.FS.writeFile('/smash/'+name,content,{encoding:'utf8'});
  await runtime.runPythonAsync("import sys; sys.path.insert(0, '/smash'); import web_adapter");

@@ -5,6 +5,7 @@ sys.path.insert(0,str(ROOT/'engine'))
 import career as m, career_events as old, registration as reg
 from match_engine import match_statistics, restore_match
 from analytics import player_report
+from md_pairs import make_members
 import qualification as qual
 import career_news as news
 from career_setup import complete_body
@@ -16,20 +17,20 @@ S=None
 ROSTER=json.loads((ROOT/'players.json').read_text())
 BASE=json.loads((ROOT/'players.json').read_text())
 
-# Women's singles careers are a separate database; legacy men's saves cannot migrate by ID.
-ROSTER_ID='ws-2026-11-24'
+# Each saved career belongs to a specific discipline and roster.
+ROSTER_ID='md-1.0-fixed-pairs'
 def roster_preview():
     s=m.create(42,roster_input=ROSTER)
     return [person(p) for p in s['players']]
 def person(p):
-    keys='id name zh country rank points race_points ability age age_verified age_basis height_cm handedness external_rating profile_confidence profile_sources profile_version style_evidence bwf_rank bwf_points history_sample_count profile_basis dob_source birthdate_source career_birthdate origin profile_style synthetic_archetype attributes_status attributes potential_estimate fitness season_stats career_stats retired_date retired_rank debut_date debut_CA'.split()
+    keys='id name zh country members discipline rank points race_points ability age age_verified age_basis height_cm handedness external_rating profile_confidence profile_sources profile_version style_evidence bwf_rank bwf_points history_sample_count profile_basis dob_source birthdate_source career_birthdate origin profile_style synthetic_archetype attributes_status attributes potential_estimate fitness season_stats career_stats retired_date retired_rank debut_date debut_CA'.split()
     out={k:p[k] for k in keys if k in p}
     return out
 
 def public_match(item,active=None,record=None):
     x=record or active or {}; snap=record.get('final_snapshot',{}) if record else x
     log=x.get('log',[]); a,b=item['a'],item['b']
-    return dict(**{k:item.get(k) for k in ('event_id','a','b','serial','date','stage')},simulation_mode=x.get('simulation_mode','abstract' if snap.get('spatial') is False else 'spatial'),spatial=snap.get('spatial',active is None and record is None),body_profiles=snap.get('body_profiles',[]),finished=record is not None,winner=record.get('winner') if record else None,outcome=record.get('outcome') if record else None,score=snap.get('score',[0,0]),games=snap.get('games',[0,0]),history=snap.get('history',record.get('history',[]) if record else []),server=snap.get('server',None),ends=snap.get('ends',None),fatigue=snap.get('fatigue',[None,None]),form=snap.get('form',[None,None]),day_form=snap.get('day_form',[None,None]),log=[{k:l[k] for k in ('game','score','winner','event','shots','terminal','server','service_court','next_server','service_over','changed_ends','fatigue','stroke_trace','spatial','shot_types','distance','coach_plans','tactical_state') if k in l} for l in log],statistics=record.get('statistics') if record else match_statistics(log))
+    return dict(**{k:item.get(k) for k in ('event_id','a','b','serial','date','stage')},simulation_mode=x.get('simulation_mode','abstract' if snap.get('spatial') is False else 'spatial'),spatial=snap.get('spatial',active is None and record is None),body_profiles=snap.get('body_profiles',[]),service_right=snap.get('service_right',[0,0]),finished=record is not None,winner=record.get('winner') if record else None,outcome=record.get('outcome') if record else None,score=snap.get('score',[0,0]),games=snap.get('games',[0,0]),history=snap.get('history',record.get('history',[]) if record else []),server=snap.get('server',None),ends=snap.get('ends',None),fatigue=snap.get('fatigue',[None,None]),form=snap.get('form',[None,None]),day_form=snap.get('day_form',[None,None]),log=[{k:l[k] for k in ('game','score','winner','event','shots','terminal','server','duration','server_player','receiver_player','hitters','formations','member_distance','member_fatigue','coordination','md_heat','service_court','next_server','service_over','changed_ends','fatigue','stroke_trace','spatial','shot_types','distance','coach_plans','tactical_state') if k in l} for l in log],statistics=record.get('statistics') if record else match_statistics(log))
 
 def group_info(v,item):
     if not str(item.get('stage','')).startswith('G'):return {}
@@ -97,25 +98,6 @@ def prematch_history(s, a, b):
                 meetings.append(dict(date=r['date'],event_id=r['event_id'],winner=ids.index(r['winner']),history=games if pair==ids else [g[::-1] for g in games]))
     return dict(wins=wins,recent=recent,meetings=meetings,analytics=[player_report(s,i,10) for i in ids])
 
-COACH_OPTIONS={'mode':('auto','balanced','attack','control','counter','net','endurance','safe'),'target':('auto','front','rear','corners','backhand','body'),'risk':('normal','low','high'),'pace':('normal','slow','fast'),'recovery':('auto','front','rear')}
-COACH_DEFAULT={'mode':'auto','target':'auto','risk':'normal','pace':'normal','recovery':'auto'}
-def clean_plan(v):
-    if not isinstance(v,dict):raise ValueError('无效战术')
-    plan={k:v.get(k,COACH_DEFAULT[k]) for k in COACH_OPTIONS}
-    if any(plan[k] not in values for k,values in COACH_OPTIONS.items()):raise ValueError('无效战术选项')
-    return plan
-
-def previous_coach(s,pid):
-    for r in reversed(s['matches']):
-        if pid not in (r['a'],r['b']) or r.get('outcome')!='played':continue
-        key=str(pid)
-        if key in r.get('final_coach_by_player',{}):return r['final_coach_by_player'][key]
-        # Old saves: only reconstruct from an actual spatial final rally.
-        if r.get('simulation_mode')=='spatial' and r.get('log'):
-            return r['log'][-1].get('coach_plans',{}).get(str([r['a'],r['b']].index(pid)),COACH_DEFAULT)
-        return None
-    return None
-
 def match_pending(s):
     for eid,v in sorted(s['v42']['events'].items()):
         if not v['settled'] and v['cursor']<len(v['queue']):
@@ -126,11 +108,11 @@ def match_pending(s):
                     out['prematch']=prematch_history(s,it['a'],it['b'])
                 if not v['active']:
                     players={p['id']:p for p in s['players']}
-                    out['body_profiles']=[{k:players.get(i,{}).get(k) for k in ('height_cm','handedness')} for i in (it['a'],it['b'])]
+                    match=old.start_match_v71(s,eid,it['a'],it['b'],it['stage'],it['serial'])
+                    out['server'],out['ends']=match.server,match.ends
+                    out['body_profiles']=[{k:players.get(i,{}).get(k) for k in ('height_cm','handedness','members')} for i in (it['a'],it['b'])]
                 coach=s.get('coach_current',{})
                 out['coach_plans']=coach.get('plans',{}) if coach.get('key')==[eid,it['serial'],it['a'],it['b']] else {}
-                if not out['log']:
-                    out['previous_coach_plans']={str(i):plan for i,pid in enumerate((it['a'],it['b'])) if pid in s['club']['roster'] and (plan:=previous_coach(s,pid)) is not None}
                 return out
     return None
 
@@ -157,7 +139,7 @@ def migrate_athlete(s):
     for p in s['players']:
         if p['id']!=pid and p.get('employer')=='USER':
             p['employer']=None;p['contract']=None
-    s['rules']['career_mode']='single fixed athlete until retirement; no annual player switching'
+    s['rules']['career_mode']='fixed partnership until retirement'
 
 def fictionalize(s):
     # The opening roster uses permanent IDs; user-created and youth names are preserved.
@@ -169,7 +151,7 @@ def fictionalize(s):
             else:p.pop('zh',None)
             for k in ('height_cm','handedness'):
                 if not p.get(k):p[k]=base[k]
-            p.update(real=False,profile_provenance='虚构球员档案',profile_version='15.7-fictional',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
+            p.update(real=False,profile_provenance='虚构球员档案',profile_version='md-1.0',profile_confidence='fictional',style_evidence='游戏技术风格',dob_source='游戏球员资料',birthdate_source='游戏球员资料',age_verified=False,age_basis='fictional_opening_age',attributes_status='虚构球员档案')
             p.pop('profile_sources',None);p.pop('external_rating',None)
         complete_body(p,(s['world_seed'],pid))
     names={p['id']:p['name'] for p in s['players']+s['retired_players']}
@@ -178,7 +160,7 @@ def fictionalize(s):
             if row['id'] in names:row['name']=names[row['id']]
     for row in s['lifecycle_history']:
         if row['id'] in names:row['name']=names[row['id']]
-    s['rules']['profile_dataset']='fictional women’s singles roster'
+    s['rules']['profile_dataset']='fictional fixed MD partnerships'
 
 def view(s):
     roster=[athlete_identity(s)] if athlete_identity(s) is not None else []; hist=[r for r in s['matches'] if set((r['a'],r['b']))&set(roster)]
@@ -267,7 +249,15 @@ def custom_entry(raw):
     attrs={k:float(attrs[k]) for k in ATTR};ca=ability(attrs)
     pa=number('potential_hidden',35,99)
     if pa<ca:raise ValueError('潜力不能低于当前CA')
-    return dict(name=name.strip(),zh=name.strip(),country=country,age=age,age_verified=False,age_basis='custom fictional age',dob=f'{2027-age}-01-01',height_cm=height,handedness=hand,ability=ca,attributes=attrs,potential_hidden=pa,real=False,profile_style='自建球员',profile_provenance='玩家自定义属性',profile_basis='user_created',profile_version='14.1-custom',bwf_points=0)
+    partner=raw.get('partner','').strip()
+    if not 1<=len(partner)<=40 or partner==name.strip() or any(ord(c)<32 for c in partner):
+        raise ValueError('请为搭档填写不同的姓名（1–40字符）')
+    partner_height=number('partner_height',140,200,True)
+    partner_hand=raw.get('partner_hand')
+    if partner_hand not in ('left','right'):raise ValueError('请选择搭档持拍手')
+    names=[name.strip(),partner];pair_name=' / '.join(names)
+    members=make_members(names,tuple(names),[(height,hand),(partner_height,partner_hand)])
+    return dict(name=pair_name,zh=pair_name,members=members,discipline='MD',gender='male',country=country,age=age,age_verified=False,age_basis='custom fictional age',dob=f'{2027-age}-01-01',height_cm=height,handedness=hand,ability=ca,attributes=attrs,potential_hidden=pa,real=False,profile_style='自建组合',profile_provenance='玩家自定义属性',profile_basis='user_created',profile_version='14.1-custom',bwf_points=0)
 
 def handle(action,data):
     global S
@@ -279,15 +269,15 @@ def handle(action,data):
             entry=custom_entry(data['custom']);roster=[*roster,entry];ids=[len(roster)]
         else:
             ids=data.get('ids',[])
-            if not isinstance(ids,list) or len(ids)!=1 or type(ids[0]) is not int or not 1<=ids[0]<=len(roster):raise ValueError('请选择一名球员开启个人生涯')
+            if not isinstance(ids,list) or len(ids)!=1 or type(ids[0]) is not int or not 1<=ids[0]<=len(roster):raise ValueError('请选择一对搭档开启组合生涯')
         S=m.create(int(data.get('seed',secrets.randbits(32))),roster_input=roster,selected=ids)
         if 'custom' in data:
             own=next(p for p in S['players'] if p['id']==ids[0]);own['origin']='user_created';own['birthdate_source']='玩家自建生日';S['rules']['custom_player']=True
-        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='16.3';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='WS';S['rules']['profile_dataset']='fictional women’s singles roster';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
+        S['rules']['profile_choice']='custom' if 'custom' in data else data.get('profile','scouting');S['ui_registration_v76']=True;S['ui_qualification_v78']=True;S['ui_revision']='MD-1.1';S['ui_sequential_v93']=True;S['ui_roster_id']=ROSTER_ID;S['rules']['discipline']='MD';S['rules']['profile_dataset']='fictional fixed MD partnerships';S['career_player_id']=ids[0];migrate_athlete(S);fictionalize(S);news.initialize(S);result={'new':True}
     elif action=='restore':
         s=json.loads(data['save']);
-        if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('此版本仅支持新版女单生涯存档，请重新开档；旧男单存档请在旧版使用。')
-        if s.get('version')!=m.VERSION:raise ValueError('此存档格式不受支持，请使用兼容的女单生涯存档')
+        if s.get('ui_roster_id')!=ROSTER_ID:raise ValueError('请选择 SMASH 男双 v1.0 的组合生涯存档。')
+        if s.get('version')!=m.VERSION:raise ValueError('此存档格式不受支持，请使用兼容的男双生涯存档')
         # Preserve old closed/frozen deadlines, migrate only open or future events.
         if not s.get('ui_registration_v76'):
             for e in s['calendar']:
@@ -341,13 +331,12 @@ def handle(action,data):
         elif action=='run':
             if not S['club']['roster']:raise ValueError('个人生涯已结束，请查看生涯历史')
             stop_event=data.get('stop_event')
-            skip_plan=clean_plan(data['skip_plan']) if 'skip_plan' in data else None
             if stop_event is not None:
                 v=S['v42']['events'].get(stop_event); e=next((e for e in S['calendar'] if e['id']==stop_event),None)
                 if not v or not e or S['career_player_id'] not in v.get('entries',[]):raise ValueError('只能模拟已入围的当前赛事')
                 # Registration decisions for other stations remain manual.
-                result=m.run(S,max(S['date'],e['end']),False,stop_event=stop_event,skip_plan=skip_plan)
-            else:result=m.run(S,data['target'],bool(data.get('auto',False)),fast_auto=bool(data.get('fast_auto',False)),skip_plan=skip_plan)
+                result=m.run(S,max(S['date'],e['end']),False,stop_event=stop_event)
+            else:result=m.run(S,data['target'],bool(data.get('auto',False)),fast_auto=bool(data.get('fast_auto',False)))
         elif action=='coach':
             pending=match_pending(S)
             if not pending or pending['event_id']!=data.get('event') or pending['serial']!=data.get('serial') or not pending['spatial']:raise ValueError('当前比赛不支持战术调整')
@@ -358,25 +347,23 @@ def handle(action,data):
             clean={}
             for i,v in plans.items():
                 if i not in ('0','1') or pending[('a','b')[int(i)]] not in S['club']['roster'] or not isinstance(v,dict):raise ValueError('只能调整自己的比赛战术')
-                plan=clean_plan(v)
-                if plan!=COACH_DEFAULT:clean[i]=plan
+                options={'mode':('auto','balanced','attack','control','counter','net','endurance','safe'),'target':('auto','front','rear','corners','backhand','body','seam','member1','member2'),'risk':('normal','low','high'),'pace':('normal','slow','fast'),'recovery':('auto','front','rear'),'serve':('auto','short','flick'),'rotation':('dynamic','fixed')}
+                defaults={'mode':'auto','target':'auto','risk':'normal','pace':'normal','recovery':'auto','serve':'auto','rotation':'dynamic'}
+                plan={k:v.get(k,defaults[k]) for k in options}
+                if any(plan[k] not in values for k,values in options.items()):raise ValueError('无效战术选项')
+                if plan!=defaults:clean[i]=plan
             S['coach_current']={'key':[pending['event_id'],pending['serial'],pending['a'],pending['b']],'plans':clean}
             result={'coach':True}
         elif action=='play':
             pending=match_pending(S)
             if not pending or pending['event_id']!=data['event'] or pending['serial']!=data['serial']:raise ValueError('当前比赛已变化，请刷新')
-            if 'skip_plan' in data:
-                if data.get('until') not in ('interval','game','match') or not pending['spatial']:raise ValueError('当前比赛不支持跳过战术')
-                plan=clean_plan(data['skip_plan'])
-                plans={str(i):plan for i,pid in enumerate((pending['a'],pending['b'])) if pid in S['club']['roster']}
-                S['coach_current']={'key':[pending['event_id'],pending['serial'],pending['a'],pending['b']],'plans':plans}
             was_active=bool(S['v42']['events'][data['event']]['active'])
             result=m.play(S,data['event'],data.get('until','point'),retire_id=data.get('retire_id'))
             compact_point=bool(data.get('compact') and was_active and data.get('until')=='point' and result.get('pause')=='in_match' and data.get('retire_id') is None)
         else:raise ValueError('未知操作')
-    S['rules']['engine']='V16.3 dual: robust common-gap calibration, fatigue-aware fast simulation and spatial rally library'
+    S['rules']['engine']='SMASH MD 1.1 four-player spatial kernel; compact background events'
     S['rules']['registration']='station-day entry and draw; one overlapping event per managed team; existing frozen entries preserved'
-    S['ui_revision']='16.3'
+    S['ui_revision']='MD-1.1'
     if compact_point:
         pending=match_pending(S);active=S['v42']['events'][data['event']]['active']
         # Only transmit the new display row; persist the active match independently of the world archive.

@@ -1,5 +1,5 @@
 {
-  "version": "16.3",
+  "version": "MD-1.6",
   "files": [
     {
       "path": "engine/attributes.py",
@@ -114,20 +114,16 @@
       "url": "engine/python/competition/draw.py"
     },
     {
-      "path": "engine/calibrated_fast.py",
-      "url": "engine/python/match/calibrated_fast.py"
-    },
-    {
-      "path": "engine/calibrated_data.py",
-      "url": "engine/python/match/calibrated_data.py"
-    },
-    {
       "path": "engine/analytics.py",
       "url": "engine/python/match/analytics.py"
     },
     {
       "path": "engine/career_news.py",
       "url": "engine/python/career/career_news.py"
+    },
+    {
+      "path": "engine/md_pairs.py",
+      "url": "engine/python/core/md_pairs.py"
     }
   ]
 }
