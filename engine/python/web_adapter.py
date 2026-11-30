@@ -461,10 +461,92 @@ def handle(action,data):
     save=json.dumps(S,ensure_ascii=False,separators=(',',':'))
     return {'state':view(S),'result':result,'save':save}
 
+# Quick matches own their match object, entirely separate from the career world S.
+QUICK=None
+QUICK_SERIAL=0
+
+def quick_match_view(q):
+    match=q['match']; active=vars(match); item=q['item']; finished=max(match.games)==2
+    record=dict(final_snapshot=active,log=match.log,winner=[item['a'],item['b']][match.games.index(2)],outcome='played',statistics=match_statistics(match.log)) if finished else None
+    out=public_match(item,active,record)
+    out['coach_plans']=getattr(match,'coach_plans',{})
+    return out
+
+def quick_handle(action,data):
+    global QUICK, QUICK_SERIAL
+    from match_engine import AttributeMatch,style_for
+    if action=='quick_close':
+        QUICK=None
+        return {'closed':True}
+    if action=='quick_start':
+        source=data.get('source','default')
+        if source not in ('default','career') or source=='career' and S is None:raise ValueError('阵容来源无效')
+        roster=roster_preview() if source=='default' else S['players']
+        byid={p['id']:p for p in roster}; pool={}; original={}
+        for pair in roster:
+            keys=[]
+            for i,member in enumerate(pair['members']):
+                key=f"{pair['id']}:{i}"; keys.append(key)
+                a=copy.deepcopy(member);a['country']=a.get('country') or pair['country'];a['ability']=ability(a['attributes']);a['potential_hidden']=a.get('potential_hidden',a.get('initial_potential',pair.get('potential_hidden',99)));pool[key]=a
+            original[frozenset(keys)]=pair
+        sides=data.get('sides');side=data.get('coach')
+        if side not in (None,0,1) or isinstance(side,bool) or not isinstance(sides,list) or len(sides)!=2:raise ValueError('请选择双方及执教方式')
+        used=set(); teams=[]
+        for i,choice in enumerate(sides):
+            if not isinstance(choice,dict):raise ValueError('组合选择无效')
+            if choice.get('mode')=='existing':
+                pid=choice.get('pair')
+                if type(pid) is not int or pid not in byid:raise ValueError('请选择现有组合')
+                keys=[f'{pid}:0',f'{pid}:1']
+            elif choice.get('mode')=='custom':keys=choice.get('members')
+            else:raise ValueError('组合类型无效')
+            if not isinstance(keys,list) or len(keys)!=2 or any(not isinstance(k,str) or k not in pool for k in keys) or len(set(keys))!=2 or used.intersection(keys):raise ValueError('双方必须由四名不同球员组成')
+            used.update(keys)
+            old=original.get(frozenset(keys))
+            if old is not None:
+                team=copy.deepcopy(old); chemistry.ensure(team,'2027-01-01')
+            else:
+                a,b=(copy.deepcopy(pool[k]) for k in keys);pr=pd.projection(a,b)
+                members=sorted([a,b],key=lambda x:pd.scores(x)['网前组织']-pd.scores(x)['后场进攻'],reverse=True)
+                for j,member in enumerate(members):
+                    member['role']=('前场组织','后场突击')[j];member['delta']={k:round(member['attributes'][k]-pr['attributes'][k],4) for k in ATTR}
+                name=' / '.join(x['name'] for x in members)
+                team=dict(name=name,zh=name,country='/'.join(sorted({a['country'],b['country']})),members=members,attributes=pr['attributes'],ability=pr['ability'],profile_style=pr['style'],height_cm=members[0]['height_cm'],handedness=members[0]['handedness'],discipline='MD',rank=None,chemistry={'values':dict.fromkeys(chemistry.KEYS,pr['chemistry'])})
+            team['id']=i+1;team['season_stats']={};team['career_stats']={};teams.append(team)
+        QUICK_SERIAL+=1
+        match=AttributeMatch(0,0,secrets.randbits(32),spatial=True,spatial_detail=True,profiles=[x['attributes'] for x in teams],styles=[style_for(x) for x in teams],body_profiles=[{**{k:x.get(k) for k in ('height_cm','handedness','members')},'chemistry':dict(x['chemistry']['values'])} for x in teams])
+        match.coach_plans={}
+        q=dict(match=match,coach=side,item=dict(event_id='MD-QUICK',serial=QUICK_SERIAL,a=1,b=2,stage='QUICK',date='2027-01-01'))
+        result={'players':[{k:x.get(k) for k in ('id','name','zh','country','members','attributes','ability','profile_style','synthetic_archetype','rank')} for x in teams],'match':quick_match_view(q),'coach':side}
+        QUICK=q
+        return result
+    if QUICK is None or data.get('serial')!=QUICK['item']['serial']:raise ValueError('快速对战已结束或失效')
+    # Commit only on success; neither reads nor writes the career state.
+    q={**QUICK,'match':copy.deepcopy(QUICK['match'])};match=q['match'];side=q['coach']
+    if max(match.games)==2:raise ValueError('比赛已结束')
+    if action=='quick_coach':
+        if side is None:raise ValueError('纯观战不能调整战术')
+        plans=data.get('plans',{})
+        if not isinstance(plans,dict) or set(plans)!={str(side)}:raise ValueError('只能调整所选一方的战术')
+        match.coach_plans={str(side):clean_plan(plans[str(side)])}
+    elif action=='quick_play':
+        until=data.get('until')
+        if until not in ('point','interval','game','match'):raise ValueError('模拟进度无效')
+        if 'skip_plan' in data:
+            if side is None:raise ValueError('纯观战不能调整战术')
+            match.coach_plans={str(side):clean_plan(data['skip_plan'])}
+        match.run(until)
+    else:raise ValueError('未知快速对战操作')
+    result={'match':quick_match_view(q)};QUICK=q
+    return result
+
 def rpc(action,data_json):
     global S
     # State-changing operations are transactional; UI cannot leave partial mutations on errors.
     data=json.loads(data_json);backup=None;local=None
+    if action.startswith('quick_'):
+        try:return json.dumps(quick_handle(action,data),ensure_ascii=False,separators=(',',':'))
+        except Exception as e:return json.dumps({'error':str(e) or type(e).__name__},ensure_ascii=False)
     # Tiny idempotent operation: no transaction snapshot, world projection or full save.
     if action=='read_inbox':
         if S is None:return json.dumps({'error':'请先创建生涯'},ensure_ascii=False)

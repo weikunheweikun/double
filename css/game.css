@@ -451,3 +451,6 @@ html.watch-fullscreen:has(.watchcard) .watchcard .arena-layout .spatial-stage ca
  html.watch-fullscreen:has(.watchcard) .fullscreen-watch-primary button{min-width:80px}
 }
 html.watch-fullscreen:has(.watchcard) .fullscreen-watch-primary button{white-space:normal}
+
+/* MD v5.0 quick-match selection: same mobile-first career visual language. */
+.md5-quick-setup{display:grid;gap:14px}.md5-side-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.md5-side{min-width:0}.md5-side label,.md5-quick-setup>section label{display:grid;gap:6px;min-width:0}.md5-side select,.md5-quick-setup>section select{width:100%;max-width:100%;min-width:0}.md5-side .setup-modes,.md5-quick-setup .setup-modes{display:flex;flex-wrap:wrap;gap:8px}.md5-side .setup-modes button,.md5-quick-setup .setup-modes button{flex:1;min-width:0}.md5-quick-setup .chosen{overflow-wrap:anywhere}@media(max-width:740px){.md5-side-grid{grid-template-columns:1fr}.md5-quick-setup{gap:10px}.md5-quick-setup .setuphero{margin-bottom:0}}
