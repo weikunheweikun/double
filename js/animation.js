@@ -655,7 +655,7 @@ return {pose,prepareMemory,clearance};
 
 /* venue */
 globalThis.createSmashVenue=function(api){
-const {W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground}=api;
+const {W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground,yaw}=api;
 let c,cv;
 // Background cached separately from animation; seeded spectators never change the match RNG.
 let bgKey='',bgCanvas=document.createElement('canvas');bgCanvas.width=Math.round(W*1.5);bgCanvas.height=Math.round(H*1.5);
@@ -669,43 +669,77 @@ function board(x0,x1,y0,y1,word,index=0){
  const A=P(x0,y0,h),B=P(x1,y1,h),C=P(x1,y1,0),D=P(x0,y0,0),E=P(x0+nx,y0+ny,h),F=P(x1+nx,y1+ny,h),G=P(x1+nx,y1+ny,0),J=P(x0+nx,y0+ny,0);
  const point=(u,z)=>P(x0+u*dx,y0+u*dy,z);
  poly([P(x0,y0,0),P(x1,y1,0),P(x1+nx*2,y1+ny*2,0),P(x0+nx*2,y0+ny*2,0)],'#243a3440');
- poly([A,E,F,B],'#697778');poly([B,F,G,C],'#343f42');poly([D,J,E,A],'#414d4f');
- poly([A,B,C,D],'#344247','#728184',.65);
+ const faces=[{ps:[A,E,F,B],col:'#697778'},{ps:[B,F,G,C],col:'#343f42'},{ps:[D,J,E,A],col:'#414d4f'},{ps:[E,F,G,J],col:'#344247'},{ps:[A,B,C,D],front:true,col:'#344247'}];
+ const depth=ps=>ps.reduce((sum,q)=>sum+1/q.s,0)/ps.length;
+ faces.sort((a,b)=>depth(b.ps)-depth(a.ps));
+ for(const face of faces){if(!face.front)poly(face.ps,face.col,'#728184',.45);else{
  const grad=c.createLinearGradient(0,Math.min(A.y,B.y),0,Math.max(C.y,D.y)+1);grad.addColorStop(0,'#53676a');grad.addColorStop(1,'#3b4a4e');
  poly([point(.018,.59),point(.982,.59),point(.982,.055),point(.018,.055)],grad);
  // Restrained abstract sponsor graphics, mapped to the board plane, not rotated billboard text.
  const accent=['#afc4bc','#9eafb8','#b7b0a0'][index%3];
  for(let u of [.09,.57]){poly([point(u,.19),point(u+.095,.46),point(u+.13,.46),point(u+.035,.19)],accent);poly([point(u+.14,.19),point(u+.235,.46),point(u+.26,.46),point(u+.165,.19)],'#e0e3d7a6');}
  line(point(.018,.075),point(.982,.075),'#202e31',1);line(A,B,'#899899',.65);
+ }}
 }
 // Adjacent courts use the same metric court geometry and perspective as Court 01.
 // They are scenery only: no players, match RNG or simulated collisions.
+function floorGradient(x0,x1,y0,y1,farColor,nearColor){
+ const a=yaw()*Math.PI/180,dx=Math.cos(a),dy=Math.sin(a),cx=(x0+x1)/2,cy=(y0+y1)/2;
+ const r=Math.min((x1-x0)/2/Math.max(1e-8,Math.abs(dx)),(y1-y0)/2/Math.max(1e-8,Math.abs(dy)));
+ const far=P(cx+r*dx,cy+r*dy),near=P(cx-r*dx,cy-r*dy);
+ const g=c.createLinearGradient(far.x,far.y,near.x,near.y);g.addColorStop(0,farColor);g.addColorStop(1,nearColor);return g;
+}
 function adjacentCourt(center,index){
  const low=center-3.05,high=center+3.05,ink='#dce4d9',muted='#b9cfc2';
- const g=c.createLinearGradient(0,P(13.4,center).y,0,P(0,center).y);
- g.addColorStop(0,'#568470');g.addColorStop(1,'#4c7766');
+ const g=floorGradient(0,13.4,low,high,'#568470','#4c7766');
  ground(-1.0,14.35,center-3.62,center+3.62,'#66858b');ground(0,13.4,low,high,g);
  for(let x of [0,.76,4.68,8.68,12.6,13.36])ground(x,x+.04,low,high,x===0||x===13.36?ink:muted);
  for(let y of [low,center-2.57,center+2.57,high-.04])ground(0,13.4,y,y+.04,ink);
  ground(0,4.72,center-.02,center+.02,ink);ground(8.68,13.4,center-.02,center+.02,ink);
- let top=y=>P(6.7,y,1.524+.026*Math.abs(y-center)/3.05),bottom=y=>P(6.7,y,.76);
- poly([top(low),top(high),bottom(high),bottom(low)],'#142b3355');
- for(let y=low;y<=high;y+=.24)line(top(y),bottom(y),'#a6bfb72c',.6);
- for(let z=.76;z<1.53;z+=.15)line(P(6.7,low,z),P(6.7,high,z),'#b2c4c43d',.65);
- line(top(low),top(high),'#c5d5cd',1.6);for(let y of [low,high])line(P(6.7,y),P(6.7,y,1.55),'#b3c5c7',2.5);
- for(let y of [center-2.95,center+.05])board(14.85,14.85,y,y+2.9,y<center?'SMASH':'BADMINTON',index);
 }
-function courtside(){
+// All vertical objects share the same camera-depth queue. The surrounding
+// courts are scenery: fade their vertical clutter as the camera turns side-on.
+function addProp(items,points,draw,alpha=1){
+ if(alpha<=.001)return;
+ const depth=points.reduce((sum,p)=>sum+1/P(...p).s,0)/points.length;
+ items.push({depth,draw:()=>{c.save();try{c.globalAlpha*=alpha;draw()}finally{c.restore()}}});
+}
+function boardProp(items,x0,x1,y0,y1,word,index,alpha=1){
+ addProp(items,[[x0,y0,.32],[x1,y1,.32]],()=>board(x0,x1,y0,y1,word,index),alpha);
+}
+function courtsideGround(){
  for(let sign of [-1,1]){
-  const center=sign*8.75, band=(a,b,col)=>ground(-1.9,15.15,Math.min(sign*a,sign*b),Math.max(sign*a,sign*b),col);
+  const band=(a,b,col)=>ground(-1.9,15.15,Math.min(sign*a,sign*b),Math.max(sign*a,sign*b),col);
   band(3.7,4.08,'#4b6265');band(4.08,5.13,'#647b7e');band(5.13,5.2,venue.accent+'55');
-  // Main court advertising in the walkway, outside both playing areas.
-  for(let x of [0,3.45,6.9,10.35])board(x,x+3.29,sign*4.25,sign*4.25,['SMASH',"MEN’S DOUBLES",'WORLD TOUR','BADMINTON'][Math.round(x/3.45)],Math.round(x/3.45));
  }
- for(let j=0;j<4;j++){let y=-5.65+j*2.82;board(14.85,14.85,y,y+2.73,['SMASH','WORLD TOUR',venue.level==='WC'?'CHAMPIONSHIPS':venue.level==='FINALS'?'FINALS':'BADMINTON'][j],j);}
+}
+function scenery(items){
+ if(!perspective())return;
+ const angle=Math.abs(yaw()),fade=(lo,hi)=>{const t=cl((angle-lo)/(hi-lo),0,1);return 1-t*t*(3-2*t)};
+ // Near-side auxiliary objects are especially distracting at oblique angles.
+ const sideAlpha=sign=>sign*yaw()<0?fade(12,65):fade(35,78);
+ for(const sign of [-1,1]){
+  const center=sign*8.75,alpha=sideAlpha(sign);
+  netParts(items,center,false,alpha);
+  for(const y of [center-2.95,center+.05])boardProp(items,14.85,14.85,y,y+2.9,'SMASH',2,alpha);
+ }
+ if(!$('crowd').checked)return;
+ for(const sign of [-1,1])for(let x of [0,3.45,6.9,10.35])boardProp(items,x,x+3.29,sign*4.25,sign*4.25,'SMASH',Math.round(x/3.45),sign*yaw()<0?sideAlpha(sign):.82+.18*fade(45,80));
+ for(let j=0;j<4;j++){const y=-5.65+j*2.82;boardProp(items,14.85,14.85,y,y+2.73,'SMASH',j,fade(55,85));}
+ // The chair is outside the playable area. Fade the near-side silhouette
+ // before it aligns with the main net post in the side-on broadcast view.
+ const x=6.7,y=-3.7;
+ addProp(items,[[x,y,1.1]],()=>{
+  for(const k of [-.24,.24])line(P(x+k,y,0),P(x+k,y,1.87),'#a9bcbd',2);
+  for(let z=.25;z<1.6;z+=.31)line(P(x-.24,y,z),P(x+.24,y,z),'#a9bcbd',1.4);
+  poly([P(x-.32,y-.24,1.65),P(x+.32,y-.24,1.65),P(x+.32,y+.24,1.65),P(x-.32,y+.24,1.65)],'#263843','#718a8c');
+  line(P(x+.3,y,1.65),P(x+.3,y,2.04),'#829a9e',3);
+  const u=P(x,y,2.26);ellipse(u,u.s*.09,u.s*.11,'#c6a88b');line(P(x,y,1.77),P(x,y,2.08),'#dae0dc',u.s*.25);
+ },yaw()>0?fade(12,60):fade(35,75));
 }
 function arena(){let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,venue.roof);g.addColorStop(.43,venue.wall);g.addColorStop(1,venue.outer);c.fillStyle=g;c.fillRect(0,0,W,H);if(!perspective()||!$('crowd').checked)return;
-let horizon=P(15.4,0,0).y,base=cl(horizon-30,100,H*.70),top=54,rows=Math.max(venue.rows,Math.ceil((base-top)/27)),dy=(base-top)/rows;
+const a=yaw()*Math.PI/180,dx=Math.cos(a),dirY=Math.sin(a),reach=Math.min(8.7/Math.max(1e-8,Math.abs(dx)),13.1/Math.max(1e-8,Math.abs(dirY)));
+let horizon=P(6.7+reach*dx,reach*dirY,0).y,base=cl(horizon-30,100,H*.70),top=54,rows=Math.max(venue.rows,Math.ceil((base-top)/27)),dy=(base-top)/rows;
 // Roof beams, recessed lighting and soft wall falloff.
 c.fillStyle='#101c25';c.fillRect(0,0,W,top);c.fillStyle=venue.wall;c.fillRect(0,21,W,31);line({x:0,y:52},{x:W,y:52},'#a8bdc530',1);for(let j=0;j<Math.ceil(W/110);j++){let x=35+j*110;let glow=c.createRadialGradient(x+16,13,1,x+16,13,62);glow.addColorStop(0,'#ecf4e31f');glow.addColorStop(1,'#ffffff00');c.fillStyle=glow;c.fillRect(x-48,0,130,90);c.fillStyle='#dce6df';c.fillRect(x,10,32,3);c.fillStyle='#50646b';c.fillRect(x,15,32,1)}
 const aisles=[W*.16,W*.36,W*.64,W*.84],colors=['#526476','#7c8e9b','#a5adb4','#8b6967','#c1b5a1','#475568','#647b76','#8b8295','#394958'];
@@ -717,24 +751,47 @@ let shade=c.createLinearGradient(0,top,0,base);shade.addColorStop(0,'#17242785')
 let concourse=top+Math.round(rows*.55)*dy;c.fillStyle='#182b36';c.fillRect(0,concourse-3,W,7);line({x:0,y:concourse-3},{x:W,y:concourse-3},'#82969d66',1);
 // Continuous railing and tournament ribbon, not individual repeated labels.
 line({x:0,y:base-2},{x:W,y:base-2},'#b9afa4',1.5);for(let x=20;x<W;x+=55)line({x,y:base-9},{x,y:base+5},'#b9afa4',.8);c.fillStyle=venue.board;c.fillRect(0,base+3,W,23);c.fillStyle=venue.accent;c.globalAlpha=.6;c.fillRect(0,base+3,W,1);c.globalAlpha=1;
+// Fill the concourse below the stands across the viewport, so rotated floor
+// corners cannot expose spectators underneath the playing surface.
+c.fillStyle=venue.outer;c.fillRect(0,base+26,W,H-base-26);
 }
-function field(){let key=camera+'|'+$('crowd').checked+'|'+venue.key;if(bgKey!==key){bgKey=key;arena();ground(-2.3,15.4,-13.1,13.1,venue.outer);if(perspective()){adjacentCourt(-8.75,2);adjacentCourt(8.75,3);}for(let sign of [-1,1]){ground(-1.85,14.9,Math.min(sign*4.85,sign*4.91),Math.max(sign*4.85,sign*4.91),'#ffffff16');}ground(-1.25,14.55,-3.65,3.65,venue.apron);let floor=c.createLinearGradient(0,P(13.4,0).y,0,P(0,0).y);floor.addColorStop(0,venue.mid);floor.addColorStop(1,venue.court);ground(0,13.4,-3.05,3.05,floor);let apron=c.createLinearGradient(0,P(14.55,0).y,0,P(-1.25,0).y);apron.addColorStop(0,'#ffffff09');apron.addColorStop(1,'#0b20272e');ground(-1.25,14.55,-3.65,3.65,apron);ground(0,13.4,-3.05,3.05,floor);for(let y=-2.94;y<3.0;y+=.49)line(P(0,y),P(13.4,y),'#ffffff08',.55);
+function field(){let key=camera+'|'+yaw()+'|'+$('crowd').checked+'|'+venue.key;if(bgKey!==key){bgKey=key;arena();ground(-2.3,15.4,-13.1,13.1,venue.outer);if(perspective()){adjacentCourt(-8.75,2);adjacentCourt(8.75,3);if($('crowd').checked)courtsideGround();}for(let sign of [-1,1]){ground(-1.85,14.9,Math.min(sign*4.85,sign*4.91),Math.max(sign*4.85,sign*4.91),'#ffffff16');}ground(-1.25,14.55,-3.65,3.65,venue.apron);let apron=floorGradient(-1.25,14.55,-3.65,3.65,'#ffffff09','#0b20272e');ground(-1.25,14.55,-3.65,3.65,apron);let floor=floorGradient(0,13.4,-3.05,3.05,venue.mid,venue.court);ground(0,13.4,-3.05,3.05,floor);for(let y=-2.94;y<3.0;y+=.49)line(P(0,y),P(13.4,y),'#ffffff08',.55);
 const ln='#f2f0e4',aux='#d6e3d8';ground(0,.04,-3.05,3.05,ln);ground(13.36,13.4,-3.05,3.05,ln);ground(0,13.4,-3.05,-3.01,ln);ground(0,13.4,3.01,3.05,ln);ground(.76,.80,-3.05,3.05,ln);ground(12.60,12.64,-3.05,3.05,ln);ground(0,13.4,-2.59,-2.55,aux);ground(0,13.4,2.55,2.59,aux);ground(4.68,4.72,-3.05,3.05,ln);ground(8.68,8.72,-3.05,3.05,ln);ground(0,4.72,-.02,.02,ln);ground(8.68,13.4,-.02,.02,ln);
-if(perspective()&&$('crowd').checked){courtside(); // umpire chair and ladder, outside the court
-let y=-3.7,x=6.7;for(let k of [-.24,.24])line(P(x+k,y,0),P(x+k,y,1.87),'#a9bcbd',2);for(let z=.25;z<1.6;z+=.31)line(P(x-.24,y,z),P(x+.24,y,z),'#a9bcbd',1.4);poly([P(x-.32,y-.24,1.65),P(x+.32,y-.24,1.65),P(x+.32,y+.24,1.65),P(x-.32,y+.24,1.65)],'#263843','#718a8c');line(P(x+.3,y,1.65),P(x+.3,y,2.04),'#829a9e',3);let u=P(x,y,2.26);ellipse(u,u.s*.09,u.s*.11,'#c6a88b');line(P(x,y,1.77),P(x,y,2.08),'#dae0dc',u.s*.25);}
 bgCanvas.getContext('2d').drawImage(cv,0,0);
 }else c.drawImage(bgCanvas,0,0,W,H);}
-function net(){let a=P(6.7,-3.05),b=P(6.7,3.05),at=P(6.7,-3.05,1.55),bt=P(6.7,3.05,1.55);if(camera==='top'||camera==='side'){line(a,b,'#223c32',5);line(a,b,'#dce6d8',1.5);return}let nbot=y=>P(6.7,y,.76),ntop=y=>P(6.7,y,1.524+.026*Math.abs(y)/3.05);poly([ntop(-3.05),ntop(3.05),nbot(3.05),nbot(-3.05)],'#243b3550');for(let y=-3.05;y<=3.06;y+=.14)line(nbot(y),ntop(y),'#dce5dc30',.65);for(let z=.76;z<1.53;z+=.105)line(P(6.7,-3.05,z),P(6.7,3.05,z),'#dce5dc45',.65);line(at,bt,'#f1f2e5',3);for(const y of [-3.05,3.05]){let q=P(6.7,y),r=P(6.7,y,1.55);ellipse(q,7,3,'#1d312ca0');line(q,r,'#172e28',6);line(q,r,'#acc1af',2);ellipse(r,3,3,'#e0e9d9')}}
-return {venueFor,field(ctx,canvas,theme){c=ctx;cv=canvas;venue=theme;field()},net(ctx){c=ctx;net()}};
+// Net panels are small depth-sortable pieces, rather than one sheet placed
+// in front of every player on one arbitrary side of the screen.
+function netParts(items,center=0,main=true,alpha=1){
+ if(alpha<=.001)return;
+ const low=center-3.05,high=center+3.05,top=y=>1.524+.026*Math.abs(y-center)/3.05;
+ const face=Math.abs(Math.cos(yaw()*Math.PI/180)),mesh=cl((face-.06)/.20,0,1),n=main?22:16;
+ for(let k=0;k<n;k++){
+  const a=low+(high-low)*k/n,b=low+(high-low)*(k+1)/n;
+  if(mesh>.001)addProp(items,[[6.7,a,.76],[6.7,b,top(b)]],()=>{
+   poly([P(6.7,a,top(a)),P(6.7,b,top(b)),P(6.7,b,.76),P(6.7,a,.76)],main?'#243b3550':'#142b3355');
+   for(let z=.76;z<1.53;z+=main?.105:.15)line(P(6.7,a,z),P(6.7,b,z),'#dce5dc35',.65);
+   for(let j=0;j<(main?2:1);j++){const y=a+(b-a)*j/(main?2:1);line(P(6.7,y,.76),P(6.7,y,top(y)),'#dce5dc30',.65);}
+  },alpha*mesh);
+  // At exactly edge-on, the tape remains a physical line between the posts,
+  // but is thinner so it does not look like an additional upright.
+  addProp(items,[[6.7,a,top(a)],[6.7,b,top(b)]],()=>line(P(6.7,a,top(a)),P(6.7,b,top(b)),main?'#f1f2e5':'#c5d5cd',main?1.2+1.8*mesh:1.4),alpha);
+ }
+ for(const y of [low,high]){
+  const q=P(6.7,y),r=P(6.7,y,1.55);
+  addProp(items,[[6.7,y,0]],()=>ellipse(q,main?7:4,main?3:2,'#1d312ca0'),alpha);
+  addProp(items,[[6.7,y,.775]],()=>{line(q,r,main?'#172e28':'#657d7e',main?6:2.5);line(q,r,main?'#acc1af':'#b3c5c7',main?2:1);if(main)ellipse(r,3,3,'#e0e9d9')},alpha);
+ }
+}
+return {venueFor,field(ctx,canvas,theme){c=ctx;cv=canvas;venue=theme;field()},collect(ctx,items){c=ctx;scenery(items);netParts(items);}};
 };
 
 
 /* player */
 globalThis.drawSmashPlayer=function(api,i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){
-const {p3,perspective,ellipse,shirts,text,dark,pose,P,line,poly,eye}=api,{pt,mix,blend,V,smooth}=SmashAnimMath;
+const {p3,perspective,ellipse,shirts,text,dark,pose,P,line,poly,eye,sceneItems,labels}=api,{pt,mix,blend,V,smooth}=SmashAnimMath;
 let foot=p3(p);if(!perspective()){ellipse(foot,10,10,'#23392b80');ellipse(foot,9,9,shirts[i],'#eff3e5',1.3);return}
 let a=pose(i,p,e,t,ends,nextEvent,restMotion,prevEvent),q=v=>P(v.x,v.y,v.z),{hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,head}=a;
-const hs=a.body.scale,s=foot.s*hs,items=[],camera=eye(),skin='#cfb196',hair='#303438';
+const hs=a.body.scale,s=foot.s*hs,items=sceneItems||[],camera=eye(),skin='#cfb196',hair='#303438';
 // Sort small projected surfaces and limb sections by true camera depth rather
 // than drawing every arm in front of the torso, irrespective of player facing.
 const queue=(ps,draw)=>items.push({depth:ps.reduce((d,v)=>d+1/q(v).s,0)/ps.length,draw});
@@ -768,7 +825,7 @@ shell(hrings,hc,(k,j,mid,rad)=>{let facing=V.dot(rad,headF)/(.081*hs),upper=(lev
 for(const sign of [-1,1]){const ear=V.add(head,V.add(V.mul(headSide,sign*.075*hs),V.mul(headUp,-.018*hs)));if(V.dot(V.mul(headSide,sign),V.sub(camera,head))>0)dot(ear,.014,.025,skin);}
 // Small nose silhouette, only on the visible face, makes head tracking legible.
 const nose=V.add(head,V.add(V.mul(headF,.081*hs),V.mul(headUp,-.008*hs)));if(V.dot(headF,V.sub(camera,head))>0)dot(nose,.017,.022,'#c6a58c');
-items.sort((a,b)=>b.depth-a.depth);for(const item of items)item.draw();if(a.special&&a.env>.55)text(a.mode,foot.x,foot.y+19,'#f6e8b5',10,750);
+if(!sceneItems){items.sort((a,b)=>b.depth-a.depth);for(const item of items)item.draw();}if(a.special&&a.env>.55){const label=()=>text(a.mode,foot.x,foot.y+19,'#f6e8b5',10,750);if(labels)labels.push(label);else label();}
 };
 
 /* shuttle */
@@ -800,7 +857,7 @@ const spatialArena=(()=>{const S=Smash,cl=(x,a,b)=>Math.max(a,Math.min(b,x)),mix
 const $=id=>document.getElementById(({trail:'arenaTrail',crowd:'arenaCrowd'})[id]||id);
 const shirts=['#70d1c1','#a6e6d5','#eda36e','#ffd09a'],dark=['#315e62','#38676e','#654838','#78523a'];let camera='low',yaw=0;const mobileQuery=matchMedia('(max-width:740px)');let cv,c,match,visible,active,rest=0,flip=false,mobile=false,W=1280,H=720;
 let scene=null,frame=null;
-function configure(target){const portrait=mobileQuery.matches&&innerHeight>innerWidth;if(cv===target&&scene&&portrait===mobile)return;cv=target;mobile=portrait;W=mobile?680:1280;H=mobile?mobileHeight():720;frame=null;cv.width=Math.round(W*1.5);cv.height=Math.round(H*1.5);c=cv.getContext('2d');c.setTransform(cv.width/W,0,0,cv.height/H,0,0);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}
+function configure(target){const portrait=mobileQuery.matches&&innerHeight>innerWidth;if(cv===target&&scene&&portrait===mobile)return;cv=target;mobile=portrait;W=mobile?680:1280;H=mobile?mobileHeight():720;frame=null;cv.width=Math.round(W*1.5);cv.height=Math.round(H*1.5);c=cv.getContext('2d');c.setTransform(cv.width/W,0,0,cv.height/H,0,0);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';scene=createSmashVenue({W,H,cl,$,camera,perspective,P:venueProject,poly,line,ellipse,text,ground,yaw:()=>yaw});}
 // Redraw even when paused or idle, without replacing the canvas or advancing playback.
 mobileQuery.addEventListener('change',()=>{if(typeof spatialIdle==='function')spatialIdle()});
 window.addEventListener('resize',()=>{if(cv&&mobile!==(mobileQuery.matches&&innerHeight>innerWidth)&&typeof spatialIdle==='function')spatialIdle()});
@@ -816,7 +873,8 @@ function mobileHeight(){if(yaw===0)return 920;const q=cameraBounds(angles[camera
 function cameraFrame(){const a=angles[camera]*Math.PI/180,b=yaw*Math.PI/180,q=cameraBounds(a,b),base=cameraBounds(15*Math.PI/180,0),baseH=mobile?920:720,marginX=mobile?24:45,marginY=mobile?67:64,limit=mobile?2200:2000;
  const baseF=Math.min((W-marginX)/base.width,(baseH-marginY)/base.height,limit),target=base.area*baseF*baseF/(W*baseH),fit=Math.min((W-marginX)/q.width,(H-marginY)/q.height,limit),focal=Math.min(fit,Math.sqrt(target*W*H/q.area));
  return {a,b,focal,cx:W/2-(q.left+q.right)*focal/2,cy:H/2-(q.top+q.bottom)*focal/2,courtRatio:q.area*focal*focal/(W*H),targetRatio:target};}
-function P(x,y,z=0){if(flip){x=13.4-x;y=-y;}const f=frame||(frame=cameraFrame()),q=rawProject(x,y,z,f.a,f.b);return {x:f.cx+q.x*f.focal,y:f.cy+q.y*f.focal,s:q.s*f.focal};}
+function P(x,y,z=0,applyFlip=flip){if(applyFlip){x=13.4-x;y=-y;}const f=frame||(frame=cameraFrame()),q=rawProject(x,y,z,f.a,f.b);return {x:f.cx+q.x*f.focal,y:f.cy+q.y*f.focal,s:q.s*f.focal};}
+function venueProject(x,y,z=0){return P(x,y,z,false);}
 function resetCamera(){scene=null;frame=null;if(cv)configure(cv);}
 function setCamera(key){if(!(key in angles)||key===camera)return;camera=key;resetCamera();}
 const yawOptions=[-90,-60,-45,-30,-20,-10,0,10,20,30,45,60,90];
@@ -828,12 +886,12 @@ function line(a,b,col,width=1){c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y)
 function ellipse(q,rx,ry,fill,stroke,width=1){c.beginPath();c.ellipse(q.x,q.y,Math.max(.1,rx),Math.max(.1,ry),0,0,Math.PI*2);c.fillStyle=fill;c.fill();if(stroke){c.strokeStyle=stroke;c.lineWidth=width;c.stroke()}}
 function text(t,x,y,col='#dbe9dc',size=12,weight=500){c.textAlign='center';c.font=`${weight} ${size}px system-ui`;c.fillStyle=col;c.fillText(t,x,y)}
 function ground(x0,x1,y0,y1,fill,stroke){poly([P(x0,y0),P(x1,y0),P(x1,y1),P(x0,y1)],fill,stroke)}
-const venueFor=id=>{if(!scene){scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}return scene.venueFor(id)};let venue=null;
+const venueFor=id=>{if(!scene){scene=createSmashVenue({W,H,cl,$,camera,perspective,P:venueProject,poly,line,ellipse,text,ground,yaw:()=>yaw});}return scene.venueFor(id)};let venue=null;
 function field(){scene.field(c,cv,venue)}
-function net(){scene.net(c)}
+
 function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){return SmashSkeleton.pose(i,p,e,t,ends,nextEvent,restMotion,prevEvent,rest,match.players[i].bodyProfile,!e?{server:SmashMD.service(visible.server,visible.score,visible.right).hitter}:null)}
 function cameraEye(){const {a,b}=frame||cameraFrame(),distance=mobile?25:22,x=6.7-distance*Math.cos(a)*Math.cos(b),y=-distance*Math.cos(a)*Math.sin(b);return pt(flip?13.4-x:x,flip?-y:y,1.25+distance*Math.sin(a));}
-function player(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){drawSmashPlayer({p3,perspective,ellipse,shirts,text,dark,pose,P,line,poly,flip,eye:cameraEye},i,p,e,t,ends,nextEvent,restMotion,prevEvent)}
+function player(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,sceneItems=null,labels=null){drawSmashPlayer({p3,perspective,ellipse,shirts,text,dark,pose,P,line,poly,flip,eye:cameraEye,sceneItems,labels},i,p,e,t,ends,nextEvent,restMotion,prevEvent)}
 function ballVisual(e,t,terminal,drop=0){drawSmashShuttle({W,H,active,pose,p3,ellipse,kmh,color,$,c,line,poly,text},e,t,terminal,drop)}
 const replay=createSmashReplay({W:840,H:660,cl,mix,$,text,line,ellipse,kmh,color});const reviewInfo=replay.reviewInfo;
 function draw(e=null,t=0,ends=visible.ends,terminal=false,positions=null,drop=0,restMotion=null){
@@ -842,15 +900,18 @@ function draw(e=null,t=0,ends=visible.ends,terminal=false,positions=null,drop=0,
  const nxt=!terminal&&e&&active?active.r.events[e.n]:null,prv=!terminal&&e&&active?active.r.events[e.n-2]:null;
  const poseTime=terminal&&e?t+Math.min(.38,Math.max(0,drop)):t;
  const serving=SmashMD.service(visible.server,visible.score,visible.right).hitter;
+ const items=[],labels=[];
  const paint=i=>{
-   player(i,p[i],e,poseTime,ends,nxt,restMotion,prv);
+   player(i,p[i],e,poseTime,ends,nxt,restMotion,prv,items,labels);
    const foot=p3(p[i]),tag= (i<2?'A':'B')+String(i%2+1);
-   text(tag,foot.x,foot.y+15,e?.hitter===i?'#fff0a5':'#f3f7ed',13,800);
-   if(!e&&serving===i){const held=pose(i,p[i],null,0,ends).other.wrist;ellipse(p3(held,held.z-.035),3,3,'#fff2c8');}
+   labels.push(()=>text(tag,foot.x,foot.y+15,e?.hitter===i?'#fff0a5':'#f3f7ed',13,800));
+   if(!e&&serving===i){const held=pose(i,p[i],null,0,ends).other.wrist,q=p3(held,held.z-.035);items.push({depth:1/q.s,draw:()=>ellipse(q,3,3,'#fff2c8')});}
  };
- const order=[0,1,2,3].sort((i,j)=>p3(p[i]).s-p3(p[j]).s);
- // Draw by camera depth. At a side angle, use the net centre as a depth divider.
- const netDepth=p3(pt(6.7,0)).s;const behind=Math.abs(yaw)<1?i=>(i<2?0:1)!==near:i=>p3(p[i]).s<netDepth;order.filter(behind).forEach(paint);net();order.filter(i=>!behind(i)).forEach(paint);if(e)ballVisual(e,t,terminal,drop);
+ // Ground shadows are painted before the shared queue. Static venue geometry
+ // is in the unflipped world frame; player geometry follows the current ends.
+ [0,1,2,3].forEach(paint);scene.collect(c,items);
+ items.sort((a,b)=>b.depth-a.depth);for(const item of items)item.draw();
+ for(const label of labels)label();if(e)ballVisual(e,t,terminal,drop);
 }
 function bind(m,r){
  const target=$('spatialCourt');if(!target)return false;configure(target);
